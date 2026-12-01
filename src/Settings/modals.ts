@@ -1,15 +1,19 @@
 import LLMPlugin from "main";
-import { App, ButtonComponent, Modal, Notice, TFile } from "obsidian";
+import { App, ButtonComponent, Modal, normalizePath, Notice, TFile } from "obsidian";
 import { getErrorMessage } from "utils/errorUtils";
 
 /** Edits a guidance markdown file (AGENTS.md, PROJECT.md, …), creating it from `template` if missing. */
 export class GuidanceEditorModal extends Modal {
+	private readonly filePath: string;
+
 	constructor(
 		private readonly plugin: LLMPlugin,
-		private readonly filePath: string,
+		filePath: string,
 		private readonly template: string,
 	) {
 		super(plugin.app);
+		// The path comes from a settings field the user types into ("AI//AGENTS.md", a leading slash, …).
+		this.filePath = normalizePath(filePath);
 	}
 
 	async onOpen() {

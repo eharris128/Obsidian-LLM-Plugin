@@ -60,6 +60,8 @@ function apiKeyRow(ctx: SettingsContext, config: APIKeyConfig): SettingGroupItem
 						void plugin.saveSettings();
 						// Refresh the empty-state setup hint live as the key is typed/cleared.
 						plugin.refreshAllEmptyStates();
+						// Rows that list usable models (the Obsidian Agent's default model) refresh in place.
+						ctx.emitKeysChanged();
 					});
 				})
 				.addButton((button) => {

@@ -3586,7 +3586,7 @@ export class ChatContainer extends Component {
 
 		// ── Mic button (voice input — Feature 1) ────────────────────────────
 		// Shown only when Whisper is enabled. Visibility is refreshed whenever
-		// settings change via syncMicButton() called from the settings modal.
+		// settings change via syncMicButton() called from the settings tab.
 		if (this.plugin.settings.whisperSettings?.enabled) {
 			this.micButton = new ButtonComponent(toolbarRight);
 			this.micButton.setIcon("mic");

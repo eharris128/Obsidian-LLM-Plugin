@@ -3,6 +3,17 @@ import type { SettingsContext } from "Settings/bindings";
 import { DEFAULT_EMBEDDING_MODELS, EmbeddingProvider, EmbeddingService } from "RAG/EmbeddingService";
 import { getErrorMessage } from "utils/errorUtils";
 
+/** How long to wait after the last keystroke in the model field before wiping and rebuilding the index. */
+const MODEL_REINDEX_DELAY_MS = 1500;
+/** Module-level so a re-render of the settings (which rebuilds the closures below) can still cancel it. */
+let modelReindexTimer: number | undefined;
+function cancelPendingModelReindex() {
+	if (modelReindexTimer !== undefined) {
+		window.clearTimeout(modelReindexTimer);
+		modelReindexTimer = undefined;
+	}
+}
+
 export function embeddingsItems(ctx: SettingsContext): SettingDefinitionItem[] {
 	const { plugin, bindings } = ctx;
 	const settings = plugin.settings;
@@ -60,6 +71,7 @@ export function embeddingsItems(ctx: SettingsContext): SettingDefinitionItem[] {
 							"embeddings.provider",
 							provider,
 							async (value) => {
+								cancelPendingModelReindex(); // the provider change re-indexes right now
 								settings.ragSettings.embeddingProvider = value as EmbeddingProvider;
 								settings.ragSettings.embeddingModel = DEFAULT_EMBEDDING_MODELS[value as EmbeddingProvider];
 								await plugin.saveSettings();
@@ -121,7 +133,13 @@ export function embeddingsItems(ctx: SettingsContext): SettingDefinitionItem[] {
 							async (value) => {
 								settings.ragSettings.embeddingModel = value || DEFAULT_EMBEDDING_MODELS[provider()];
 								await plugin.saveSettings();
-								await reindex("Embedding model changed");
+								// This runs on every keystroke, and a re-index clears the whole index first, so wait
+								// until typing has stopped.
+								cancelPendingModelReindex();
+								modelReindexTimer = window.setTimeout(() => {
+									modelReindexTimer = undefined;
+									void reindex("Embedding model changed");
+								}, MODEL_REINDEX_DELAY_MS);
 							},
 						),
 						placeholder: DEFAULT_EMBEDDING_MODELS[provider()],

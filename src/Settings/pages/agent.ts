@@ -14,20 +14,23 @@ export function agentItems(ctx: SettingsContext): SettingDefinitionItem[] {
 	const enabled = () => settings.obsidianAgentSettings?.enabled ?? false;
 	const searxngOn = () => enabled() && !!settings.searxngSettings?.enabled;
 
-	// Same availability filtering as the chat toolbar's model dropdown.
-	const { openAIAPIKey, claudeAPIKey, geminiAPIKey, mistralAPIKey } = settings;
-	const modelOptions: Record<string, string> = { "": "Use current model" };
-	for (const displayName of Object.keys(models)) {
-		const m = models[displayName];
-		if (m.type === GPT4All) continue; // path check not available here
-		if (m.type !== ollama && m.type !== lmStudio) {
-			if (m.type === "openAI" && !openAIAPIKey) continue;
-			if ((m.type === "claude" || m.type === "claudeCode") && !claudeAPIKey) continue;
-			if (m.type === "gemini" && !geminiAPIKey) continue;
-			if (m.type === "mistral" && !mistralAPIKey) continue;
+	/** Same availability filtering as the chat toolbar's model dropdown, read from the live keys. */
+	const buildModelOptions = (): Record<string, string> => {
+		const { openAIAPIKey, claudeAPIKey, geminiAPIKey, mistralAPIKey } = plugin.settings;
+		const options: Record<string, string> = { "": "Use current model" };
+		for (const displayName of Object.keys(models)) {
+			const m = models[displayName];
+			if (m.type === GPT4All) continue; // path check not available here
+			if (m.type !== ollama && m.type !== lmStudio) {
+				if (m.type === "openAI" && !openAIAPIKey) continue;
+				if ((m.type === "claude" || m.type === "claudeCode") && !claudeAPIKey) continue;
+				if (m.type === "gemini" && !geminiAPIKey) continue;
+				if (m.type === "mistral" && !mistralAPIKey) continue;
+			}
+			options[m.model] = displayName;
 		}
-		modelOptions[m.model] = displayName;
-	}
+		return options;
+	};
 
 	return [
 		{
@@ -66,17 +69,24 @@ export function agentItems(ctx: SettingsContext): SettingDefinitionItem[] {
 					desc:
 						"The model used when Obsidian Agent is active. " +
 						"Leave on 'Use current model' to keep whatever model is selected in the chat toolbar.",
-					control: {
-						type: "dropdown",
-						key: bindings.bind<string>(
-							"agent.defaultModel",
-							() => settings.obsidianAgentSettings.defaultModel ?? "",
-							async (value) => {
-								settings.obsidianAgentSettings.defaultModel = value || undefined;
+					// A render row rather than a dropdown control: its options depend on which API keys are set,
+					// and they must refresh while the user types a key on another page.
+					render: (setting) => {
+						let stopListening: (() => void) | undefined;
+						setting.addDropdown((dropdown) => {
+							const fill = () => {
+								dropdown.selectEl.empty();
+								for (const [value, label] of Object.entries(buildModelOptions())) dropdown.addOption(value, label);
+								dropdown.setValue(plugin.settings.obsidianAgentSettings.defaultModel ?? "");
+							};
+							fill();
+							dropdown.onChange(async (value) => {
+								plugin.settings.obsidianAgentSettings.defaultModel = value || undefined;
 								await plugin.saveSettings();
-							},
-						),
-						options: modelOptions,
+							});
+							stopListening = ctx.onKeysChanged(fill);
+						});
+						return () => stopListening?.();
 					},
 				},
 			],

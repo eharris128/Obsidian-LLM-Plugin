@@ -70,6 +70,10 @@ export interface SettingsContext {
 	refresh(): void;
 	/** Re-run `getSettingDefinitions()` — use when row content/structure changed. */
 	update(): void;
+	/** Tell rows that depend on which providers are usable that an API key was added, changed or cleared. */
+	emitKeysChanged(): void;
+	/** Run `cb` whenever an API key changes. Returns the function that stops listening. */
+	onKeysChanged(cb: () => void): () => void;
 	/** Live component refs that other settings need to push values into. */
 	refs: { agentsFile?: TextComponent };
 }

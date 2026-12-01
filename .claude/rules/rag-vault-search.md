@@ -18,4 +18,4 @@ Integration:
 - `AgentLoop` fires `AgentCallbacks.onToolResult(toolName, input, result)` after each successful tool execution — `ChatContainer` uses it for the cited-sources panel and `pendingToolCalls` recording.
 - `ChatContainer.useVaultSearch` toggle pre-fills `pendingContextString` with top-k results (manual fallback for models with weak tool-calling). After generation a collapsible Sources panel (`<details class="llm-rag-sources">`) lists contributing files.
 - **Hybrid scoring**: 70% cosine + 30% BM25 (IDF computed at search time). `VectorStore.hybridSearch()` does both; `search()` delegates with full vector weight.
-- Settings: `plugin.settings.ragSettings` (`RAGSettings`), configured in LLMSettingsModal → Vault Search.
+- Settings: `plugin.settings.ragSettings` (`RAGSettings`), configured in Settings → Embeddings (`embeddingsItems()` in `src/Settings/pages/embeddings.ts`).

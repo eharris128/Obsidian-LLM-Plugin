@@ -43,6 +43,7 @@ export default class SettingsView extends PluginSettingTab {
 	fab: FAB;
 	private readonly bindings: SettingBindings;
 	private readonly ctx: SettingsContext;
+	private readonly keyListeners = new Set<() => void>();
 
 	constructor(app: App, plugin: LLMPlugin, fab: FAB) {
 		super(app, plugin);
@@ -56,6 +57,13 @@ export default class SettingsView extends PluginSettingTab {
 			bindings: this.bindings,
 			refresh: () => this.refreshDomState(),
 			update: () => this.update(),
+			emitKeysChanged: () => this.keyListeners.forEach((cb) => cb()),
+			onKeysChanged: (cb) => {
+				this.keyListeners.add(cb);
+				return () => {
+					this.keyListeners.delete(cb);
+				};
+			},
 			refs: {},
 		};
 	}

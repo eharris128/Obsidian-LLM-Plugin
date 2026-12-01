@@ -12,7 +12,7 @@ Vault-native skills: each skill is a folder under `plugin.skillsFolder` (getter:
 
 **SKILL.md frontmatter**: `name`, `description`, `allowed-tools` (restricts ObsidianToolRegistry tools; empty = all), `disable-model-invocation` (true → instruction body rendered directly as the reply, no API call), `argument-hint` (grayed-out hint in the slash picker). Body = instructions injected as system context. `{{args}}` in the body is replaced with text typed after the slash prefix (slash-invoked skills only).
 
-**Key files**: `src/Skills/SkillRegistry.ts` (discovery/parsing, hot-reload on vault events), `src/Plugin/Components/SkillsContainer.ts` (per-skill toggles), `src/Settings/LLMSettingsModal.ts` (Skills nav item).
+**Key files**: `src/Skills/SkillRegistry.ts` (discovery/parsing, hot-reload on vault events), `src/Plugin/Components/SkillsContainer.ts` (per-skill toggles), `src/Settings/pages/dynamicPages.ts` (`SkillsPage`, the Skills settings page).
 
 **Invocation** (three ways):
 1. Slash command `/skill-id` — floating picker shows while input matches `^\/[a-zA-Z0-9_-]*$`; prefix parsed in `handleGenerateClick` and stripped before the API call.

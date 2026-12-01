@@ -41,8 +41,10 @@ export function chatItems(ctx: SettingsContext): SettingDefinitionItem[] {
 					name: "New chat file location",
 					desc: "New chat files will be placed here.",
 					visible: historyOn,
+					// A text control, not a folder picker: the default ("LLM Chats") often doesn't exist yet,
+					// and the vault creates the folder when the first chat is saved.
 					control: {
-						type: "folder",
+						type: "text",
 						key: bindings.bind<string>(
 							"chat.historyFolder",
 							() => settings.chatHistoryFolder,

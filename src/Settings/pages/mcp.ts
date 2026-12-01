@@ -22,6 +22,24 @@ export function mcpItems(ctx: SettingsContext): SettingDefinitionItem[] {
 	const mcp = () => plugin.settings.mcpServerSettings;
 	const enabled = () => mcp().enabled;
 
+	/** The Claude Desktop config entry for the current port and token. */
+	const buildSnippet = () =>
+		JSON.stringify(
+			{
+				mcpServers: {
+					"obsidian-vault": {
+						url: `http://127.0.0.1:${mcp().port}/mcp`,
+						headers: { Authorization: `Bearer ${mcp().token}` },
+					},
+				},
+			},
+			null,
+			2,
+		);
+	/** The snippet's <code> element while its row is on screen, so a new token or port shows at once. */
+	let snippetCode: HTMLElement | null = null;
+	const refreshSnippet = () => snippetCode?.setText(buildSnippet());
+
 	return [
 		{
 			type: "group",
@@ -67,8 +85,8 @@ export function mcpItems(ctx: SettingsContext): SettingDefinitionItem[] {
 								mcp().port = port;
 								await plugin.saveSettings();
 								await plugin.initMcpServer();
-								// initMcpServer() may have fallen back to another port; re-render so the field and
-								// the config snippet reflect whichever one actually bound.
+								// initMcpServer() may have fallen back to another port: show whichever one bound.
+								refreshSnippet();
 								if (mcp().port !== port) ctx.update();
 							},
 						),
@@ -103,6 +121,7 @@ export function mcpItems(ctx: SettingsContext): SettingDefinitionItem[] {
 									mcp().token = generateMcpToken();
 									await plugin.saveSettings();
 									tokenText?.setValue(mcp().token);
+									refreshSnippet();
 									new Notice("Bearer token regenerated. Update any connected MCP clients.");
 								});
 							});
@@ -119,28 +138,19 @@ export function mcpItems(ctx: SettingsContext): SettingDefinitionItem[] {
 					name: "claude_desktop_config.json",
 					desc: 'Add this entry to your Claude Desktop config\'s "mcpServers" object, then restart Claude Desktop.',
 					render: (setting) => {
-						// Built at render time so it reflects the current port and token.
-						const snippet = JSON.stringify(
-							{
-								mcpServers: {
-									"obsidian-vault": {
-										url: `http://127.0.0.1:${mcp().port}/mcp`,
-										headers: { Authorization: `Bearer ${mcp().token}` },
-									},
-								},
-							},
-							null,
-							2,
-						);
 						setting.settingEl.addClass("llm-mcp-snippet-setting");
 						const pre = setting.settingEl.createEl("pre", { cls: "llm-mcp-config-snippet" });
-						pre.createEl("code", { text: snippet });
+						snippetCode = pre.createEl("code", { text: buildSnippet() });
 						setting.addButton((btn) => {
 							btn.setButtonText("Copy snippet").onClick(async () => {
-								await navigator.clipboard.writeText(snippet);
+								// Built when clicked, so it never carries a token or port that has since changed.
+								await navigator.clipboard.writeText(buildSnippet());
 								new Notice("Config snippet copied to clipboard.");
 							});
 						});
+						return () => {
+							snippetCode = null;
+						};
 					},
 				},
 			],

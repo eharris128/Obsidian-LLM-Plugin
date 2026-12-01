@@ -180,8 +180,9 @@ export function transcriptionItems(ctx: SettingsContext): SettingDefinitionItem[
 				{
 					name: "Output folder",
 					desc: 'Vault folder where transcription notes are created (e.g. "Transcripts").',
+					// A text control, not a folder picker: "Transcripts" often doesn't exist yet, and the first transcription creates it (or asks).
 					control: {
-						type: "folder",
+						type: "text",
 						key: bindings.bind<string>(
 							"whisper.outputFolder",
 							() => s.outputFolder,
@@ -334,10 +335,20 @@ function sidecarWizardRow(ctx: SettingsContext): SettingGroupItem {
 				new ButtonComponent(btnRow).setButtonText("Refresh").onClick(() => refreshStatus());
 			};
 
-			void refreshStatus();
+			// Rows hidden with `visible` are still rendered, so don't probe Python and the server until
+			// the wizard is actually on screen (Whisper on, sidecar backend chosen, page scrolled to it).
+			let started = false;
+			const observer = new IntersectionObserver((entries) => {
+				if (started || disposed || !entries.some((e) => e.isIntersecting)) return;
+				started = true;
+				observer.disconnect();
+				void refreshStatus();
+			});
+			observer.observe(root);
 
 			return () => {
 				disposed = true;
+				observer.disconnect();
 				stopPolling();
 			};
 		},

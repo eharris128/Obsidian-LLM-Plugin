@@ -529,6 +529,7 @@ export class ChatContainer extends Component {
 				this.plugin.settings.linearWorkspaces,
 				vaultPath,
 				pluginDir,
+				this.plugin.settings.claudeCodePath ?? "",
 				this.claudeCodeSessionId ?? undefined,
 				this.claudeCodeCanUseTool.bind(this)
 			);

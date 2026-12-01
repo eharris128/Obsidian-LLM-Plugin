@@ -18,7 +18,7 @@ import {
 // imports are safe (erased at compile time); the runtime import is the
 // desktop-gated dynamic import() inside claudeCodeMessage().
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
-import { ensureSDKInstalled, getNativeBinaryPath } from "services/ClaudeAgentSDKInstaller";
+import { ensureClaudeCodeExecutable } from "services/ClaudeAgentSDKInstaller";
 import { models, modelNames } from "utils/models";
 import {
 	ChatParams,
@@ -326,11 +326,14 @@ export async function claudeCodeMessage(
 	linearWorkspaces: Array<{ name: string; apiKey: string }>,
 	cwd: string,
 	pluginDir: string,
+	/** Location of `claude` set in settings; empty means search for it. */
+	claudeCodePath: string,
 	sessionId?: string,
 	canUseTool?: CanUseTool
 ) {
 	if (!Platform.isDesktop) throw new Error("Claude Code is only available on desktop.");
-	await ensureSDKInstalled(pluginDir);
+	// The user's own Claude Code; throws a ClaudeCodeSetupError saying what to fix if there isn't one.
+	const claudeCode = await ensureClaudeCodeExecutable(pluginDir, claudeCodePath);
 	patchEventsMaxListenersOnce();
 	// Desktop-gated lazy import: esbuild emits the bundled SDK as an __esm
 	// closure executed on first import(), keeping its module-scope Node
@@ -338,7 +341,6 @@ export async function claudeCodeMessage(
 	const { query: claudeCodeQuery } = await import("@anthropic-ai/claude-agent-sdk");
 	// eslint-disable-next-line @typescript-eslint/no-require-imports -- Node builtin; lazily required behind the Platform.isDesktop guard at function start
 	const { spawn } = require("child_process") as typeof import("child_process");
-	const cliPath = getNativeBinaryPath(pluginDir);
 
 	// Build MCP servers and allowedTools from workspace list
 	const mcpServers: Record<string, { type: "http"; url: string; headers: Record<string, string> }> = {};
@@ -361,7 +363,9 @@ export async function claudeCodeMessage(
 	const result = claudeCodeQuery({
 		prompt,
 		options: {
-			pathToClaudeCodeExecutable: cliPath,
+			pathToClaudeCodeExecutable: claudeCode.path,
+			// Only an old downloaded copy needs "argv"; the user's own Claude Code takes them over stdin.
+			mcpServersDelivery: claudeCode.mcpDelivery,
 			...(sessionId ? { resume: sessionId } : {}),
 			spawnClaudeCodeProcess: (options: { command: string; args: string[]; cwd?: string; env?: Record<string, string | undefined> }) => {
 				return spawn(options.command, options.args, {
@@ -382,7 +386,7 @@ export async function claudeCodeMessage(
 				append: `You are running inside the user's Obsidian plugin. The current working directory (${cwd}) is the root of the user's Obsidian vault. When the user mentions notes, canvases, files or folders (e.g. "Main canvas"), look for them inside this vault first (use Glob/Grep/Read within the working directory) rather than searching the home directory. Obsidian notes are Markdown files; .canvas files are JSON Canvas (a "nodes" and "edges" array; a text note is a node of type "text" with id, x, y, width, height and text).`,
 			},
 			env: {
-				...process.env,
+				...claudeCode.env,
 				CLAUDE_CODE_OAUTH_TOKEN: oauthToken,
 			},
 		},

@@ -86,6 +86,8 @@ export interface LLMPluginSettings {
 	chatHistoryFolder: string;
 	claudeAPIKey: string;
 	claudeCodeOAuthToken: string;
+	/** Full path of the `claude` executable; empty means search for it automatically. */
+	claudeCodePath: string;
 	linearWorkspaces: Array<{ name: string; apiKey: string }>;
 	geminiAPIKey: string;
 	mistralAPIKey: string;
@@ -205,6 +207,7 @@ export const DEFAULT_SETTINGS: LLMPluginSettings = {
 	claudeAPIKey: "",
 	mistralAPIKey: "",
 	claudeCodeOAuthToken: "",
+	claudeCodePath: "",
 	linearWorkspaces: [],
 	geminiAPIKey: "",
 	GPT4AllStreaming: false,

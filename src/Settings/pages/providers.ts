@@ -2,7 +2,8 @@ import LLMPlugin from "main";
 import { Notice, Platform, requestUrl, Setting, SettingDefinitionItem, SettingGroupItem, TextComponent } from "obsidian";
 import type { SettingsContext } from "Settings/bindings";
 import { AdapterWithBasePath } from "Types/obsidian-internals";
-import { ensureSDKInstalled, isSDKInstalled } from "services/ClaudeAgentSDKInstaller";
+import { getClaudeCodeStatus, type ClaudeCodeStatus } from "services/ClaudeAgentSDKInstaller";
+import { CLAUDE_CODE_INSTALL_URL, MIN_CLAUDE_CODE_VERSION } from "services/ClaudeCodeLocator";
 import { getErrorMessage } from "utils/errorUtils";
 import { GPT4All } from "utils/constants";
 import { buildLMStudioModels, buildOllamaModels, modelNames, models } from "utils/models";
@@ -116,46 +117,75 @@ async function probeAnthropic(headers: Record<string, string>, okMessage: string
 	return { ok: false, message: `✗ ${resp.status}: ${msg}` };
 }
 
+/** What the Claude Code row says about the Claude Code the plugin found (or didn't). */
+function claudeCodeStatusText(status: ClaudeCodeStatus): string {
+	switch (status.kind) {
+		case "installed":
+			return status.custom
+				? `Using Claude Code ${status.version} from the location below.`
+				: `Using your installed Claude Code ${status.version} (${status.path}).`;
+		case "legacy":
+			return (
+				"Using a copy of Claude Code that an earlier version of this plugin downloaded. " +
+				`Install Claude Code from ${CLAUDE_CODE_INSTALL_URL} to use your own; the old copy can then be deleted.`
+			);
+		case "too-old":
+			return `Found Claude Code ${status.version} (${status.path}), but this plugin needs ${MIN_CLAUDE_CODE_VERSION} or newer. Run "claude update", then press Check again.`;
+		case "bad-custom-path":
+			return `The location below (${status.path}) doesn't run Claude Code. Fix or clear it, then press Check again.`;
+		case "unavailable":
+			return "Claude Code is only available in Obsidian Desktop.";
+		default:
+			if (status.kind === "missing" && status.npmShim) {
+				return (
+					`Found ${status.npmShim}, an npm launcher this plugin can't run. Install Claude Code with the native ` +
+					`installer from ${CLAUDE_CODE_INSTALL_URL}, or set the location of claude.exe below, then press Check again.`
+				);
+			}
+			return (
+				`Claude Code wasn't found. Install it from ${CLAUDE_CODE_INSTALL_URL}, then press Check again. ` +
+				"If it's installed somewhere unusual, set its location below."
+			);
+	}
+}
+
 export function anthropicItems(ctx: SettingsContext): SettingDefinitionItem[] {
 	const { plugin } = ctx;
 
-	const sdkRows: SettingGroupItem[] = [];
+	const claudeCodeRows: SettingGroupItem[] = [];
 	if (Platform.isDesktop) {
 		const vaultBasePath = (plugin.app.vault.adapter as unknown as AdapterWithBasePath).getBasePath?.() ?? "";
 		// eslint-disable-next-line @typescript-eslint/no-require-imports -- Node builtin; lazily required inside the Platform.isDesktop block
 		const pluginDir = (require("path") as typeof import("path")).join(vaultBasePath, plugin.manifest.dir ?? "");
-		const installed = isSDKInstalled(pluginDir);
-		sdkRows.push({
-			name: "Runtime SDK",
-			desc: installed
-				? "Claude Code runtime SDK is installed."
-				: "The Claude Code runtime SDK (~69 MB) must be downloaded before use. Requires npm and an internet connection.",
-			render: (setting) => {
-				if (installed) return;
-				let statusEl: HTMLElement | null = null;
-				setting.addButton((btn) => {
-					btn.setButtonText("Download SDK");
-					btn.onClick(async () => {
-						statusEl?.remove();
-						statusEl = setting.descEl.createDiv({ cls: "llm-api-test-status llm-api-test-running", text: "Downloading (~69 MB)…" });
-						btn.setDisabled(true);
-						try {
-							await ensureSDKInstalled(pluginDir);
-							statusEl.className = "llm-api-test-status llm-api-test-ok";
-							statusEl.setText("✓ Runtime SDK installed.");
-							setting.setDesc("Claude Code runtime SDK is installed.");
-							btn.buttonEl.remove();
-						} catch (e) {
-							statusEl.className = "llm-api-test-status llm-api-test-fail";
-							statusEl.setText(`✗ ${getErrorMessage(e) || "Installation failed"}`);
-							btn.setDisabled(false);
-						}
+		claudeCodeRows.push(
+			{
+				name: "Claude Code",
+				desc: "Looking for Claude Code…",
+				render: (setting) => {
+					const check = async (force: boolean) => {
+						setting.setDesc("Looking for Claude Code…");
+						const status = await getClaudeCodeStatus(pluginDir, plugin.settings.claudeCodePath ?? "", force);
+						setting.setDesc(claudeCodeStatusText(status));
+					};
+					setting.addButton((btn) => {
+						btn.setButtonText("Install instructions").onClick(() => window.open(CLAUDE_CODE_INSTALL_URL));
 					});
-				});
+					setting.addButton((btn) => {
+						btn.setButtonText("Check again").onClick(() => {
+							void check(true);
+						});
+					});
+					void check(false);
+				},
 			},
-		});
+			{
+				name: "Claude Code location",
+				desc: "Optional. The full path to the claude executable, if it isn't found automatically. Press Check again after changing it.",
+				control: { type: "text", key: "claudeCodePath", placeholder: "Detected automatically" },
+			},
+		);
 	} else {
-		sdkRows.push({ name: "Runtime SDK", desc: "Claude Code is only available in Obsidian Desktop." });
+		claudeCodeRows.push({ name: "Claude Code", desc: "Claude Code is only available in Obsidian Desktop." });
 	}
 
 	return [
@@ -217,7 +247,7 @@ export function anthropicItems(ctx: SettingsContext): SettingDefinitionItem[] {
 					if (!token) throw new Error("No OAuth token configured.");
 					return probeAnthropic({ Authorization: `Bearer ${token}` }, "✓ OAuth token is valid.");
 				}),
-				...sdkRows,
+				...claudeCodeRows,
 			],
 		},
 	];

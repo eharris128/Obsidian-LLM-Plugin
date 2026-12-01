@@ -24,7 +24,7 @@ The single always-available primary agent: knows the vault, can invoke any enabl
 | `AI/OBSIDIAN-AGENT.md` (default empty) | `obsidianAgentSettings.agentGuidanceFile` | Obsidian Agent turns only (inside `buildSystemPrompt()`) |
 | `AI/AGENTS.md` (default path) | `LLMPluginSettings.agentsFilePath` | Every conversation — prepended to `pendingContextString` before memory recall |
 
-Both use the shared `renderGuidanceFilePicker()` helper in `LLMSettingsModal` (path input + smart Open/Create button). Call `plugin.refreshAllChips()` after `agentsFilePath` changes. **Guidance files are not chips** — they render in the Chat Details panel "Guidance" section (`ChatDetailsState.guidanceFiles`; `"book-open"` icon for AGENTS.md, `"scroll-text"` for OBSIDIAN-AGENT.md; rendered by `renderGuidanceSection()` in `ChatDetailsRenderer.ts`).
+Both use the shared `guidanceFileItem()` helper in `src/Settings/pages/guidance.ts` (path input + smart Open/Create button). Call `plugin.refreshAllChips()` after `agentsFilePath` changes. **Guidance files are not chips** — they render in the Chat Details panel "Guidance" section (`ChatDetailsState.guidanceFiles`; `"book-open"` icon for AGENTS.md, `"scroll-text"` for OBSIDIAN-AGENT.md; rendered by `renderGuidanceSection()` in `ChatDetailsRenderer.ts`).
 
 **Settings** (`obsidianAgentSettings`, deep-merged): `enabled` (toggling regenerates the FAB), `enableWebSearch` (placeholder), `availableSkills` / `availableAssistants` (`Record<string, boolean>`; missing keys = available), `agentGuidanceFile`.
 

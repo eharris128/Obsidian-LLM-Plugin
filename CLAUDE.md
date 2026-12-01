@@ -112,7 +112,7 @@ Each feature has a path-scoped rules file under `.claude/rules/` that loads auto
 | Whisper — voice input + file transcription, Python sidecar | `src/Whisper/` | `whisper.md` |
 | Chats Panel — `ChatsView` + `ChatsSidebar`, row menu | `src/Plugin/ChatsView/` | `chats-panel.md` |
 | Chat Details Panel — live context sidebar | `src/Plugin/ChatDetailsView/` | `chat-details.md` |
-| Feature gates — `featureSettings` toggles in settings modal | `src/Settings/` | `feature-gates.md` |
+| Feature gates — `featureSettings` toggles in the settings tab | `src/Settings/` | `feature-gates.md` |
 | DOM visibility & inline styles — `.llm-hidden`, native hide/show, dynamic-only `style.*` | `src/Plugin/`, `src/Settings/`, `styles.css` | `obsidian-styling.md` |
 | MCP Server — built-in Streamable HTTP server for external clients | `src/mcp/` | `mcp-server.md` |
 

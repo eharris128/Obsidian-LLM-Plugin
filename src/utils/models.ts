@@ -300,6 +300,40 @@ export const models: Record<string, Model> = {
 		contextWindow: 200_000,
 		maxOutputTokens: 64_000,
 	},
+	// The same Claude Code with a model chosen for it. The id is "claude-code:<model>"; the part after
+	// the colon is what Claude Code is asked to run (see claudeCodeModelArg).
+	"Claude Code · Fable 5.2": {
+		model: `claude-code:${claudeFable52Model}`,
+		type: claudeCode,
+		endpoint: claudeCodeEndpoint,
+		url: "",
+		contextWindow: 200_000,
+		maxOutputTokens: 64_000,
+	},
+	"Claude Code · Opus 5.5": {
+		model: `claude-code:${claudeOpus55Model}`,
+		type: claudeCode,
+		endpoint: claudeCodeEndpoint,
+		url: "",
+		contextWindow: 200_000,
+		maxOutputTokens: 64_000,
+	},
+	"Claude Code · Sonnet 5.5": {
+		model: `claude-code:${claudeSonnet55Model}`,
+		type: claudeCode,
+		endpoint: claudeCodeEndpoint,
+		url: "",
+		contextWindow: 200_000,
+		maxOutputTokens: 64_000,
+	},
+	"Claude Code · Haiku 5.5": {
+		model: `claude-code:${claudeHaiku55Model}`,
+		type: claudeCode,
+		endpoint: claudeCodeEndpoint,
+		url: "",
+		contextWindow: 200_000,
+		maxOutputTokens: 64_000,
+	},
 	"GPT Image 1": {
 		model: "gpt-image-1",
 		type: "openAI",
@@ -412,6 +446,10 @@ export const modelNames: Record<string, string> = {
 	"gemini-2.0-flash": "Gemini-2.0-Flash",
 	"gemini-2.0-flash-lite": "Gemini-2.0-Flash-Lite",
 	"claude-code": "Claude Code",
+	"claude-code:claude-fable-5-2": "Claude Code · Fable 5.2",
+	"claude-code:claude-opus-5-5": "Claude Code · Opus 5.5",
+	"claude-code:claude-sonnet-5-5": "Claude Code · Sonnet 5.5",
+	"claude-code:claude-haiku-5-5": "Claude Code · Haiku 5.5",
 	// "text-embedding-3-small": "Text Embedding 3 (Small)",
 	"gpt-image-1": "GPT Image 1",
 	"mistral-large-latest": "Mistral Large",
@@ -433,6 +471,20 @@ export const openAIModelIds: Set<string> = new Set(
 export const claudeModelIds: Set<string> = new Set(
 	Object.values(models).filter((m) => m.type === claude).map((m) => m.model)
 );
+
+/** The catalog id of the plain "Claude Code" entry, which runs Claude Code's own default model. */
+export const claudeCodeDefaultId = "claude-code";
+
+/** Whether a catalog model id is a Claude Code entry: "claude-code" or "claude-code:<model>". */
+export function isClaudeCodeModel(id: string): boolean {
+	return id === claudeCodeDefaultId || id.startsWith(`${claudeCodeDefaultId}:`);
+}
+
+/** The model to ask Claude Code for, or undefined to let it use its own default. */
+export function claudeCodeModelArg(id: string): string | undefined {
+	const prefix = `${claudeCodeDefaultId}:`;
+	return id.startsWith(prefix) ? id.slice(prefix.length) || undefined : undefined;
+}
 
 /**
  * `max_tokens` for a Claude request that doesn't set one: the model's output ceiling, capped at 64K

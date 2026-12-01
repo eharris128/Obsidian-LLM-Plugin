@@ -79,7 +79,7 @@ import { getToolTier, effectivePermissionMode } from "Plugin/ObsidianAgent/ToolS
 import OpenAI from "openai";
 import { createAnthropicClient } from "services/AnthropicClientFactory";
 import { GoogleGenAI } from "@google/genai";
-import { models, modelNames } from "utils/models";
+import { models, modelNames, claudeCodeModelArg } from "utils/models";
 import { Header } from "./Header";
 import { MessageStore } from "./MessageStore";
 import { FileSelector } from "./FileSelector";
@@ -530,6 +530,7 @@ export class ChatContainer extends Component {
 				vaultPath,
 				pluginDir,
 				this.plugin.settings.claudeCodePath ?? "",
+				claudeCodeModelArg(model),
 				this.claudeCodeSessionId ?? undefined,
 				this.claudeCodeCanUseTool.bind(this)
 			);

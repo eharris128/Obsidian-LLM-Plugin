@@ -27,7 +27,7 @@ The LLM plugin supports multiple cloud and local providers. Each provider requir
 
 **Features:**
 - Chat completions (streaming)
-- Claude Code agent mode (requires OAuth token)
+- Claude Code agent mode (requires OAuth token and Claude Code installed). In the model dropdown, "Claude Code" runs Claude Code's own default model; "Claude Code · Fable 5.2 / Opus 5.5 / Sonnet 5.5 / Haiku 5.5" ask it for that model
 
 **Note:** Fable 5.x, Opus 5.x and Sonnet/Haiku 5.5 reject a temperature, so the Temperature setting is not sent to them (the setting says so when one of these is selected).
 

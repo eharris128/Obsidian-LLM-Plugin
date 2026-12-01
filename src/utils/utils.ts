@@ -328,6 +328,8 @@ export async function claudeCodeMessage(
 	pluginDir: string,
 	/** Location of `claude` set in settings; empty means search for it. */
 	claudeCodePath: string,
+	/** The model to ask Claude Code for; undefined means Claude Code's own default. */
+	claudeCodeModel: string | undefined,
 	sessionId?: string,
 	canUseTool?: CanUseTool
 ) {
@@ -364,6 +366,7 @@ export async function claudeCodeMessage(
 		prompt,
 		options: {
 			pathToClaudeCodeExecutable: claudeCode.path,
+			...(claudeCodeModel ? { model: claudeCodeModel } : {}),
 			// Only an old downloaded copy needs "argv"; the user's own Claude Code takes them over stdin.
 			mcpServersDelivery: claudeCode.mcpDelivery,
 			...(sessionId ? { resume: sessionId } : {}),

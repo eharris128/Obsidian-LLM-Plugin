@@ -5,7 +5,6 @@ import {
 	getSettingType,
 } from "utils/utils";
 import { chat, claude, claudeCodeEndpoint, GPT4All, images, messages, openAI } from "utils/constants"
-import { claudeAcceptsTemperature } from "utils/models";
 import { ChatContainer } from "./ChatContainer";
 
 export class SettingsContainer {
@@ -127,14 +126,14 @@ export class SettingsContainer {
 		const settingType = getSettingType(this.viewType);
 		const viewSettings = this.plugin.settings[settingType];
 
-		// Fable 5.x, Opus 5.x and Sonnet/Haiku 5.5 reject a temperature, so it is never sent to them.
-		const ignoresTemperature = modelType === claude && !claudeAcceptsTemperature(viewSettings.model);
+		// API version 2026-10-21 (sent by SDK 1.x) rejects a temperature on every Claude model, so it is never sent.
+		const ignoresTemperature = modelType === claude;
 
 		new Setting(parentContainer)
 			.setName("Temperature")
 			.setDesc(
-				ignoresTemperature
-					? "Not used by this Claude model: it rejects a temperature, so it always uses default sampling. This value still applies to other models."
+				modelType === claude
+					? "Not used by Claude models: the Anthropic API no longer accepts a temperature, so Claude always uses its default sampling. This value still applies to other providers."
 					: modelType !== GPT4All
 					? "Defaults to 1. What sampling temperature to use, between 0 and 2. Higher values like 0.8 will make the output more random, while lower values like 0.2 will make it more focused and deterministic. We generally recommend altering this or top_p but not both."
 					: "Higher temperatures (eg., 1.2) increase randomness, resulting in more imaginative and diverse text. Lower temperatures (eg., 0.5) make the output more focused, predictable, and conservative. A safe range would be around 0.6 - 0.85"

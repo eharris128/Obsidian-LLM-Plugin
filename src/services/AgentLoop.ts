@@ -8,10 +8,11 @@
  */
 
 import Anthropic from "@anthropic-ai/sdk";
+import { createAnthropicClient } from "services/AnthropicClientFactory";
 import OpenAI from "openai";
 import { App } from "obsidian";
 import { ChatParams, PermissionMode } from "Types/types";
-import { claudeAcceptsTemperature, claudeDefaultMaxTokens } from "utils/models";
+import { claudeDefaultMaxTokens } from "utils/models";
 import { ObsidianToolRegistry } from "services/ObsidianToolRegistry";
 import { toAnthropicTools, toOpenAITools } from "services/ToolAdapters";
 import { VaultIndexer } from "RAG/VaultIndexer";
@@ -117,7 +118,7 @@ export class AgentLoop {
 		callbacks: AgentCallbacks,
 		signal?: AbortSignal
 	): Promise<string> {
-		const client = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
+		const client = createAnthropicClient(apiKey);
 		const tools = toAnthropicTools(this.getFilteredTools());
 
 		type ClaudeMsg = { role: "user" | "assistant"; content: string | Anthropic.ContentBlockParam[] };
@@ -144,10 +145,7 @@ export class AgentLoop {
 				// Models that think by default spend output tokens on thinking, so the default is the
 				// model's output ceiling rather than a small fixed number.
 				max_tokens: params.tokens || claudeDefaultMaxTokens(params.model),
-				// Newer Claude models return a 400 for temperature; see claudeAcceptsTemperature().
-				...(claudeAcceptsTemperature(params.model) && params.temperature !== undefined
-					? { temperature: params.temperature }
-					: {}),
+				// No temperature: API version 2026-10-21 (sent by SDK 1.x) rejects it on every Claude model.
 				...(params.systemContext ? { system: params.systemContext } : {}),
 				tools,
 				messages,

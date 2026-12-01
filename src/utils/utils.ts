@@ -2,7 +2,7 @@ import LLMPlugin from "main";
 import { logger } from "./logger";
 import { Editor, Platform, requestUrl, RequestUrlParam } from "obsidian";
 import OpenAI from "openai";
-import Anthropic from "@anthropic-ai/sdk";
+import { createAnthropicClient } from "services/AnthropicClientFactory";
 import {
 	openAI,
 	claude,
@@ -19,7 +19,7 @@ import {
 // desktop-gated dynamic import() inside claudeCodeMessage().
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import { ensureSDKInstalled, getNativeBinaryPath } from "services/ClaudeAgentSDKInstaller";
-import { models, modelNames, claudeAcceptsTemperature } from "utils/models";
+import { models, modelNames } from "utils/models";
 import {
 	ChatParams,
 	ImageParams,
@@ -219,10 +219,7 @@ export async function getApiKeyValidity(providerKeyPair: ProviderKeyPair) {
 			await openaiClient.models.list();
 			return { provider, valid: true };
 		} else if (provider === claude) {
-			const client = new Anthropic({
-				apiKey: key,
-				dangerouslyAllowBrowser: true,
-			});
+			const client = createAnthropicClient(key);
 			try {
 				await client.messages.create({
 					model: claudeValidationModel,
@@ -397,12 +394,9 @@ export async function claudeMessage(
 	params: ChatParams,
 	Claude_API_KEY: string
 ) {
-	const client = new Anthropic({
-		apiKey: Claude_API_KEY,
-		dangerouslyAllowBrowser: true,
-	});
+	const client = createAnthropicClient(Claude_API_KEY);
 
-	const { model, messages, tokens, temperature, systemContext } = params;
+	const { model, messages, tokens, systemContext } = params;
 
 	// Anthropic SDK Docs - https://github.com/anthropics/anthropic-sdk-typescript/blob/HEAD/helpers.md#messagestream-api
 	// Claude API requires max_tokens — omitting it is an error. When the caller
@@ -416,8 +410,7 @@ export async function claudeMessage(
 		model,
 		messages: messages.filter(m => m.role !== "system") as ClaudeMessage[],
 		max_tokens: tokens ?? 64_000,
-		// Newer Claude models return a 400 for temperature; see claudeAcceptsTemperature().
-		...(claudeAcceptsTemperature(model) && temperature !== undefined ? { temperature } : {}),
+		// No temperature: API version 2026-10-21 (sent by SDK 1.x) rejects temperature/top_p/top_k on every Claude model.
 		stream: true,
 		...(systemContext ? { system: systemContext } : {}),
 	});

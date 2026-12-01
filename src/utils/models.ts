@@ -435,15 +435,6 @@ export const claudeModelIds: Set<string> = new Set(
 );
 
 /**
- * Whether a Claude model accepts a `temperature`. Fable 5.x and Opus 5.x reject it outright
- * (HTTP 400) and Sonnet/Haiku 5.5 reject non-default values, so it is sent only to the models
- * known to accept it: Claude 3, Opus 4.0–4.6 (not 4.7/4.8), Sonnet 4.0–4.6 and Haiku 4.5.
- */
-export function claudeAcceptsTemperature(model: string): boolean {
-	return /^claude-(3|opus-4-[0156]|opus-4(-\d{8})?$|sonnet-4-[056]|sonnet-4(-\d{8})?$|haiku-4-5)/.test(model);
-}
-
-/**
  * `max_tokens` for a Claude request that doesn't set one: the model's output ceiling, capped at 64K
  * (the plugin streams, so size is not a timeout risk) and 4096 for a model not in the catalog.
  * Models that think by default spend output tokens on thinking, so a small cap can leave no room

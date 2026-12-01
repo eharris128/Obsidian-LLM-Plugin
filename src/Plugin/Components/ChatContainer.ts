@@ -77,7 +77,7 @@ import {
 import { AgentLoop, AgentCallbacks } from "services/AgentLoop";
 import { getToolTier, effectivePermissionMode } from "Plugin/ObsidianAgent/ToolSupportTier";
 import OpenAI from "openai";
-import Anthropic from "@anthropic-ai/sdk";
+import { createAnthropicClient } from "services/AnthropicClientFactory";
 import { GoogleGenAI } from "@google/genai";
 import { models, modelNames } from "utils/models";
 import { Header } from "./Header";
@@ -2483,10 +2483,7 @@ export class ChatContainer extends Component {
 
 		// ── Claude ────────────────────────────────────────────────────────
 		if (modelType === claude) {
-			const client = new Anthropic({
-				apiKey: this.plugin.settings.claudeAPIKey,
-				dangerouslyAllowBrowser: true,
-			});
+			const client = createAnthropicClient(this.plugin.settings.claudeAPIKey);
 			const resp = await client.messages.create({
 				model,
 				max_tokens: 20,
@@ -4882,10 +4879,7 @@ export class ChatContainer extends Component {
 
 		if (modelType === claude) {
 			return async (system: string, user: string) => {
-				const client = new Anthropic({
-					apiKey: this.plugin.settings.claudeAPIKey,
-					dangerouslyAllowBrowser: true,
-				});
+				const client = createAnthropicClient(this.plugin.settings.claudeAPIKey);
 				const resp = await client.messages.create({
 					model,
 					max_tokens: 1024,

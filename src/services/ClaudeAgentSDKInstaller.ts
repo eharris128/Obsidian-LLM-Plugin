@@ -9,14 +9,19 @@ import {
 	MIN_CLAUDE_CODE_VERSION,
 	probeClaudeCode,
 	withOwnFolderOnPath,
+	withoutApiKeys,
 	type LocateResult,
 	type LocatorDeps,
 } from "services/ClaudeCodeLocator";
 
 export type ClaudeCodeStatus =
 	| { kind: "installed"; path: string; version: string; custom: boolean }
-	/** A copy an earlier version of the plugin downloaded; used only if there is nothing better. */
-	| { kind: "legacy"; path: string }
+	/**
+	 * A copy an earlier version of the plugin downloaded; used only if there is nothing better.
+	 * `tooOld` is the user's own Claude Code, when one was found but is older than the minimum,
+	 * so the message can still tell them to update it.
+	 */
+	| { kind: "legacy"; path: string; tooOld?: { path: string; version: string } }
 	| { kind: "too-old"; path: string; version: string }
 	/** A location is set in settings but it doesn't run Claude Code. */
 	| { kind: "bad-custom-path"; path: string }
@@ -115,6 +120,14 @@ const LOGIN_SHELL_COOLDOWN_MS = 60_000;
 let customOk: { path: string; version: string } | null = null;
 
 /**
+ * Whether the user's own Claude Code has already been found (no search, so it is safe to call while
+ * building a menu). False until `getClaudeCodeStatus` has run and found one.
+ */
+export function isClaudeCodeKnownInstalled(): boolean {
+	return located?.kind === "installed" || customOk !== null;
+}
+
+/**
  * Whether a usable Claude Code is available: the location set in settings if there is one,
  * otherwise whatever is found automatically. Pass `force` to look again (after the user installs
  * or updates it).
@@ -148,7 +161,11 @@ export async function getClaudeCodeStatus(pluginDir: string, customPath: string,
 		return { kind: "installed", path: located.path, version: located.version, custom: false };
 	}
 	const legacy = legacyDownloadedBinary(pluginDir);
-	if (legacy) return { kind: "legacy", path: legacy };
+	if (legacy) {
+		return located.kind === "too-old"
+			? { kind: "legacy", path: legacy, tooOld: { path: located.path, version: located.version } }
+			: { kind: "legacy", path: legacy };
+	}
 	return located.kind === "too-old" ? located : { kind: "missing", npmShim: located.kind === "missing" ? located.npmShim : undefined };
 }
 
@@ -161,11 +178,11 @@ export async function ensureClaudeCodeExecutable(pluginDir: string, customPath: 
 			return {
 				path: status.path,
 				mcpDelivery: "initialize",
-				env: withOwnFolderOnPath(process.env, status.path, process.platform),
+				env: withOwnFolderOnPath(withoutApiKeys(process.env), status.path, process.platform),
 			};
 		case "legacy":
 			// An old download is older than the bundled SDK's default MCP delivery supports.
-			return { path: status.path, mcpDelivery: "argv", env: process.env };
+			return { path: status.path, mcpDelivery: "argv", env: withoutApiKeys(process.env) };
 		case "too-old":
 			throw new ClaudeCodeSetupError(
 				`Claude Code ${status.version} (${status.path}) is too old: this plugin needs ${MIN_CLAUDE_CODE_VERSION} or newer. ` +

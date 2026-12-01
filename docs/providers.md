@@ -27,9 +27,9 @@ The LLM plugin supports multiple cloud and local providers. Each provider requir
 
 **Features:**
 - Chat completions (streaming)
-- Claude Code agent mode (requires OAuth token and Claude Code installed). In the model dropdown, "Claude Code" runs Claude Code's own default model; "Claude Code · Fable 5.2 / Opus 5.5 / Sonnet 5.5 / Haiku 5.5" ask it for that model
+- Claude Code agent mode (requires Claude Code installed from claude.com/claude-code; the plugin's OAuth token is only needed if Claude Code isn't already signed in on this computer). In the model dropdown, "Claude Code" runs Claude Code's own default model; "Claude Code - Fable 5.2 / Opus 5.5 / Sonnet 5.5 / Haiku 5.5" ask it for that model. The plugin doesn't pass `ANTHROPIC_API_KEY` to Claude Code, so it uses your Claude plan rather than billing an API key.
 
-**Note:** Fable 5.x, Opus 5.x and Sonnet/Haiku 5.5 reject a temperature, so the Temperature setting is not sent to them (the setting says so when one of these is selected).
+**Note:** The Temperature setting is not sent to any Claude model: the current Anthropic API version rejects a temperature on every one of them, so Claude always uses its default sampling (the setting says so when a Claude model is selected). It still applies to the other providers.
 
 ### Google Gemini
 

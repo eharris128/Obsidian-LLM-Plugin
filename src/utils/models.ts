@@ -302,7 +302,7 @@ export const models: Record<string, Model> = {
 	},
 	// The same Claude Code with a model chosen for it. The id is "claude-code:<model>"; the part after
 	// the colon is what Claude Code is asked to run (see claudeCodeModelArg).
-	"Claude Code · Fable 5.2": {
+	"Claude Code - Fable 5.2": {
 		model: `claude-code:${claudeFable52Model}`,
 		type: claudeCode,
 		endpoint: claudeCodeEndpoint,
@@ -310,7 +310,7 @@ export const models: Record<string, Model> = {
 		contextWindow: 200_000,
 		maxOutputTokens: 64_000,
 	},
-	"Claude Code · Opus 5.5": {
+	"Claude Code - Opus 5.5": {
 		model: `claude-code:${claudeOpus55Model}`,
 		type: claudeCode,
 		endpoint: claudeCodeEndpoint,
@@ -318,7 +318,7 @@ export const models: Record<string, Model> = {
 		contextWindow: 200_000,
 		maxOutputTokens: 64_000,
 	},
-	"Claude Code · Sonnet 5.5": {
+	"Claude Code - Sonnet 5.5": {
 		model: `claude-code:${claudeSonnet55Model}`,
 		type: claudeCode,
 		endpoint: claudeCodeEndpoint,
@@ -326,7 +326,7 @@ export const models: Record<string, Model> = {
 		contextWindow: 200_000,
 		maxOutputTokens: 64_000,
 	},
-	"Claude Code · Haiku 5.5": {
+	"Claude Code - Haiku 5.5": {
 		model: `claude-code:${claudeHaiku55Model}`,
 		type: claudeCode,
 		endpoint: claudeCodeEndpoint,
@@ -446,10 +446,10 @@ export const modelNames: Record<string, string> = {
 	"gemini-2.0-flash": "Gemini-2.0-Flash",
 	"gemini-2.0-flash-lite": "Gemini-2.0-Flash-Lite",
 	"claude-code": "Claude Code",
-	"claude-code:claude-fable-5-2": "Claude Code · Fable 5.2",
-	"claude-code:claude-opus-5-5": "Claude Code · Opus 5.5",
-	"claude-code:claude-sonnet-5-5": "Claude Code · Sonnet 5.5",
-	"claude-code:claude-haiku-5-5": "Claude Code · Haiku 5.5",
+	"claude-code:claude-fable-5-2": "Claude Code - Fable 5.2",
+	"claude-code:claude-opus-5-5": "Claude Code - Opus 5.5",
+	"claude-code:claude-sonnet-5-5": "Claude Code - Sonnet 5.5",
+	"claude-code:claude-haiku-5-5": "Claude Code - Haiku 5.5",
 	// "text-embedding-3-small": "Text Embedding 3 (Small)",
 	"gpt-image-1": "GPT Image 1",
 	"mistral-large-latest": "Mistral Large",

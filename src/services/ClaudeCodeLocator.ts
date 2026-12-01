@@ -115,6 +115,19 @@ export function withOwnFolderOnPath(env: Env, claudePath: string, platform: stri
 	return { ...env, [key]: claudePath.slice(0, cut) + (existing ? delimiter + existing : "") };
 }
 
+/**
+ * `env` without the Anthropic API credentials. If Obsidian was started from a shell that exports
+ * `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`, Claude Code would use that key (billing the API
+ * account) instead of the user's Claude plan, so they are never passed on. The Local Chat app does
+ * the same.
+ */
+export function withoutApiKeys(env: Env): Env {
+	const rest = { ...env };
+	delete rest.ANTHROPIC_API_KEY;
+	delete rest.ANTHROPIC_AUTH_TOKEN;
+	return rest;
+}
+
 /** The last absolute path a login shell printed (start-up files may print other text first). */
 export function pathFromShellOutput(output: string): string | null {
 	const lines = output.split("\n").map((l) => l.trim()).reverse();

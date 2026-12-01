@@ -6,7 +6,8 @@
 	"scripts": {
 		"dev": "node esbuild.config.mjs",
 		"build": "node scripts/check-manifest.mjs && tsc -noEmit -skipLibCheck && node esbuild.config.mjs production",
-		"typecheck": "tsc --noEmit -skipLibCheck",
+		"typecheck": "tsc --noEmit -skipLibCheck && npm run typecheck:unit",
+		"typecheck:unit": "tsc --noEmit -skipLibCheck -p test/unit",
 		"lint": "eslint src --max-warnings=0",
 		"lint:fix": "eslint src --fix",
 		"lint:manifest": "node scripts/check-manifest.mjs",

@@ -390,7 +390,8 @@ export async function claudeCodeMessage(
 			},
 			env: {
 				...claudeCode.env,
-				CLAUDE_CODE_OAUTH_TOKEN: oauthToken,
+				// A Claude Code that is signed in on this computer doesn't need the plugin's own token.
+				...(oauthToken ? { CLAUDE_CODE_OAUTH_TOKEN: oauthToken } : {}),
 			},
 		},
 	});

@@ -127,7 +127,9 @@ function claudeCodeStatusText(status: ClaudeCodeStatus): string {
 		case "legacy":
 			return (
 				"Using a copy of Claude Code that an earlier version of this plugin downloaded. " +
-				`Install Claude Code from ${CLAUDE_CODE_INSTALL_URL} to use your own; the old copy can then be deleted.`
+				(status.tooOld
+					? `Your own Claude Code ${status.tooOld.version} (${status.tooOld.path}) is older than ${MIN_CLAUDE_CODE_VERSION}: run "claude update", then press Check again, to use it instead.`
+					: `Install Claude Code from ${CLAUDE_CODE_INSTALL_URL} to use your own; the old copy can then be deleted.`)
 			);
 		case "too-old":
 			return `Found Claude Code ${status.version} (${status.path}), but this plugin needs ${MIN_CLAUDE_CODE_VERSION} or newer. Run "claude update", then press Check again.`;
@@ -166,6 +168,8 @@ export function anthropicItems(ctx: SettingsContext): SettingDefinitionItem[] {
 						setting.setDesc("Looking for Claude Code…");
 						const status = await getClaudeCodeStatus(pluginDir, plugin.settings.claudeCodePath ?? "", force);
 						setting.setDesc(claudeCodeStatusText(status));
+						// A Claude Code that was just installed should appear in the chat model menus at once.
+						if (status.kind === "installed") plugin.syncAllModelDropdowns();
 					};
 					setting.addButton((btn) => {
 						btn.setButtonText("Install instructions").onClick(() => window.open(CLAUDE_CODE_INSTALL_URL));

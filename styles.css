@@ -1760,107 +1760,6 @@ button.llm-permission-allow {
 	font-size: var(--font-ui-small);
 }
 
-/* ── Dedicated Settings Modal ─────────────────────────────────────────────── */
-
-/* Fallback size when opened outside the settings panel. */
-.llm-dedicated-settings-modal {
-	width: min(960px, 94vw);
-	height: min(740px, 88vh);
-}
-
-/* Needed so the guidance editor overlay (position: absolute) is clipped to
-   the modal box rather than escaping to the viewport. */
-.llm-dedicated-settings-modal {
-	position: relative;
-}
-
-/* Matches .modal.mod-settings .vertical-tab-header in app.css exactly,
-   since our modal uses .llm-dedicated-settings-modal instead of .mod-settings. */
-.llm-dedicated-settings-modal .vertical-tab-header {
-	flex: 0 0 25%;
-	min-width: 180px;
-	max-width: 250px;
-	overflow: auto;
-	border-inline-end: var(--border-width) solid var(--divider-color);
-}
-
-/* The modal is pinned via fixed top/bottom, but .modal-content and the flex
-   container must explicitly fill that height — otherwise flex children can
-   grow unbounded and overflow-y never activates. */
-.llm-dedicated-settings-modal .modal-content {
-	height: 100%;
-	overflow: hidden;
-}
-
-.llm-dedicated-settings-modal .vertical-tabs-container {
-	height: 100%;
-	overflow: hidden;
-}
-
-/* Allow the content pane to scroll independently when tab content is taller
-   than the modal. min-height: 0 is required so a flex child can shrink below
-   its content size and let overflow-y kick in. */
-.llm-dedicated-settings-modal .vertical-tab-content-container {
-	flex: 1;
-	min-height: 0;
-	overflow-y: auto;
-}
-
-/* ── Mobile layout ─────────────────────────────────────────────────────────
-   modalEl also gets Obsidian's own "mod-settings" class on mobile (see
-   LLMSettingsModal.ts onOpen) — that's what gives correct full-screen sizing,
-   safe-area handling, a borderless look, and close-button clearance, all from
-   core CSS. Hand-rolling those in this plugin's own CSS (earlier attempts)
-   never quite matched core's real behavior. The one thing "mod-settings"
-   doesn't provide — because it's specific to this plugin's own multi-tab
-   layout, not something core needs to solve — is swapping between the tab
-   list and a tab's content as a single pane on a phone-width screen. That's
-   the only mobile-specific CSS left here. */
-
-/* List state (default): show the tab list, hide the content pane. */
-.llm-mobile-settings-modal .vertical-tabs-container.llm-mobile-view-list .vertical-tab-content-container {
-	display: none;
-}
-
-/* Detail state: hide the tab list, show the content pane. */
-.llm-mobile-settings-modal .vertical-tabs-container.llm-mobile-view-detail .vertical-tab-header {
-	display: none;
-}
-
-/* Dropdowns whose options are long (e.g. Ollama/LM Studio model names pulled from
-   Hugging Face repo paths) can make an unconstrained <select> size itself to its
-   widest option on iOS instead of respecting the container width, dragging the
-   whole page into horizontal scroll. Clamp every dropdown to the content width and
-   back it up with overflow-x: hidden on the scroll containers as a general guard
-   against any other stray wide element doing the same thing. */
-.llm-mobile-settings-modal .vertical-tab-content-container,
-.llm-mobile-settings-modal .vertical-tab-content {
-	overflow-x: hidden;
-}
-
-.llm-mobile-settings-modal .vertical-tab-content select {
-	max-width: 100%;
-}
-
-/* Tab section header — sits above the first setting-group card. */
-.llm-dedicated-settings-tab-header {
-	margin-bottom: var(--size-4-4);
-}
-
-/* Re-use Obsidian's own h2 sizing / weight from the settings panel. */
-.llm-dedicated-settings-tab-title {
-	font-size: var(--h2-size);
-	font-weight: var(--h2-weight);
-	color: var(--h2-color);
-	margin: 0 0 var(--size-4-1);
-}
-
-.llm-dedicated-settings-tab-desc {
-	margin: 0;
-}
-
-
-
 /* Ollama discovered-models helper text. */
 .llm-settings-ollama-models {
 	margin: 0 0 var(--size-4-3);
@@ -1871,21 +1770,6 @@ button.llm-permission-allow {
 	color: var(--text-muted);
 	cursor: default;
 	user-select: all;
-}
-
-/* About tab credits block. */
-.llm-dedicated-settings-about-credits {
-	margin-top: var(--size-4-6);
-	display: flex;
-	flex-direction: column;
-	gap: var(--size-4-1);
-}
-
-.llm-dedicated-settings-about-title {
-	font-size: var(--h3-size);
-	font-weight: var(--h3-weight);
-	color: var(--text-normal);
-	margin: 0;
 }
 
 /* RAG cited sources panel */
@@ -2600,27 +2484,9 @@ details[open] .llm-tool-calls-chevron {
 	width: 240px;
 }
 
-/* ── Guidance file inline editor overlay ───────────────────────────────────── */
+/* ── Guidance file editor modal ───────────────────────────────────────────── */
 
-/* Full-cover backdrop rendered inside the existing settings modal container */
-.llm-guidance-editor-overlay {
-	position: absolute;
-	inset: 0;
-	background-color: var(--background-modifier-cover);
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	z-index: 10;
-	border-radius: var(--modal-radius, var(--radius-m));
-}
-
-/* Inner panel — mirrors Obsidian's .modal sizing and chrome */
 .llm-guidance-editor-panel {
-	width: min(640px, 90%);
-	background-color: var(--background-primary);
-	border-radius: var(--modal-radius, var(--radius-m));
-	box-shadow: var(--shadow-l);
-	padding: var(--size-4-6) var(--size-4-6) var(--size-4-4);
 	display: flex;
 	flex-direction: column;
 	gap: var(--size-4-2);
@@ -3126,4 +2992,28 @@ button.llm-mic-button.llm-mic-transcribing {
 	word-break: break-word;
 	max-height: 240px;
 	overflow-y: auto;
+}
+
+
+/* ── Declarative settings render rows ─────────────────────────────────────── */
+
+/* About row: logo + credits, centred and without the row chrome. */
+.llm-about-row {
+	display: flex;
+	justify-content: center;
+	border-top: 0;
+}
+
+/* Rows that host a block of their own content below the name/control line. */
+.llm-whisper-setup-setting,
+.llm-mcp-snippet-setting {
+	flex-wrap: wrap;
+}
+
+.llm-whisper-setup {
+	flex: 1 0 100%;
+}
+
+.llm-mcp-snippet-setting > .llm-mcp-config-snippet {
+	flex: 1 0 100%;
 }

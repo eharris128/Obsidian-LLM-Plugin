@@ -5,7 +5,7 @@ import { HistoryContainer } from "Plugin/Components/HistoryContainer";
 import { SettingsContainer } from "Plugin/Components/SettingsContainer";
 import LLMPlugin from "main";
 import { Menu, Notice, setIcon } from "obsidian";
-import { LLMSettingsModal } from "Settings/LLMSettingsModal";
+import { AppWithSetting } from "Types/obsidian-internals";
 import { getViewInfo, getSettingType, setView, setHistoryFilePath } from "utils/utils";
 import { models } from "utils/models";
 
@@ -74,7 +74,9 @@ export class StatusBarButton {
 			item.setTitle("Plugin settings")
 				.setIcon("settings")
 				.onClick(() => {
-					new LLMSettingsModal(this.plugin.app, this.plugin, this.plugin.fab).open();
+					const { setting } = this.plugin.app as unknown as AppWithSetting;
+					setting.open();
+					setting.openTabById(this.plugin.manifest.id);
 				});
 		});
 

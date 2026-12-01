@@ -19,7 +19,7 @@ import {
 // desktop-gated dynamic import() inside claudeCodeMessage().
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import { ensureSDKInstalled, getNativeBinaryPath } from "services/ClaudeAgentSDKInstaller";
-import { models, modelNames } from "utils/models";
+import { models, modelNames, claudeAcceptsTemperature } from "utils/models";
 import {
 	ChatParams,
 	ImageParams,
@@ -409,7 +409,8 @@ export async function claudeMessage(
 		model,
 		messages: messages.filter(m => m.role !== "system") as ClaudeMessage[],
 		max_tokens: tokens ?? 64_000,
-		temperature,
+		// Newer Claude models return a 400 for temperature; see claudeAcceptsTemperature().
+		...(claudeAcceptsTemperature(model) && temperature !== undefined ? { temperature } : {}),
 		stream: true,
 		...(systemContext ? { system: systemContext } : {}),
 	});

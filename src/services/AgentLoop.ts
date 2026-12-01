@@ -11,6 +11,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
 import { App } from "obsidian";
 import { ChatParams, PermissionMode } from "Types/types";
+import { claudeAcceptsTemperature } from "utils/models";
 import { ObsidianToolRegistry } from "services/ObsidianToolRegistry";
 import { toAnthropicTools, toOpenAITools } from "services/ToolAdapters";
 import { VaultIndexer } from "RAG/VaultIndexer";
@@ -141,7 +142,10 @@ export class AgentLoop {
 			const stream = await client.messages.create({
 				model: params.model,
 				max_tokens: params.tokens || 4096,
-				temperature: params.temperature,
+				// Newer Claude models return a 400 for temperature; see claudeAcceptsTemperature().
+				...(claudeAcceptsTemperature(params.model) && params.temperature !== undefined
+					? { temperature: params.temperature }
+					: {}),
 				...(params.systemContext ? { system: params.systemContext } : {}),
 				tools,
 				messages,

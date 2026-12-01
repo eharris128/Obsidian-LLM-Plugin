@@ -46,12 +46,10 @@ import { CHATS_VIEW_TYPE, ChatsView } from "Plugin/ChatsView/ChatsView";
 import { CHAT_DETAILS_VIEW_TYPE, ChatDetailsView } from "Plugin/ChatDetailsView/ChatDetailsView";
 import SettingsView from "Settings/SettingsView";
 import { getApiKeyValidity } from "utils/utils";
-import { models, modelNames, buildOllamaModels, buildLMStudioModels, openAIModelIds } from "utils/models";
+import { models, modelNames, buildOllamaModels, buildLMStudioModels, openAIModelIds, claudeModelIds } from "utils/models";
 import {
-	chat,
-	claudeSonnet46Model,
-	claudeOpus46Model,
-	claudeHaiku45Model,
+	messages as messagesEndpoint,
+	claudeSonnet55Model,
 	gemini2FlashStableModel,
 	gemini2FlashLiteModel,
 	gemini25ProModel,
@@ -149,11 +147,11 @@ export interface LLMPluginSettings {
 }
 
 const defaultSettings = {
-	model: "gpt-3.5-turbo",
-	modelName: "ChatGPT-3.5 turbo",
-	modelType: "openAI",
-	modelEndpoint: chat,
-	endpointURL: "/chat/completions",
+	model: claudeSonnet55Model,
+	modelName: "Claude Sonnet 5.5",
+	modelType: claude,
+	modelEndpoint: messagesEndpoint,
+	endpointURL: "/v1/messages",
 	historyIndex: -1,
 	historyFilePath: null as string | null,
 	imageSettings: {
@@ -1477,7 +1475,7 @@ export default class LLMPlugin extends Plugin {
 			const model = settings.model;
 			if (model === "claude-code") {
 				// Claude Code uses OAuth token, not an API key — skip API validation
-			} else if (model === claudeSonnet46Model || model === claudeOpus46Model || model === claudeHaiku45Model) {
+			} else if (claudeModelIds.has(model)) {
 				activeClaudeModel = true;
 			} else if ([
 				gemini2FlashStableModel, gemini2FlashLiteModel, gemini25ProModel,
@@ -1536,11 +1534,7 @@ export default class LLMPlugin extends Plugin {
 			geminiFlashLiteLatestModel
 		].includes(model);
 
-		const isClaudeModel = (model: string) => [
-			claudeSonnet46Model,
-			claudeOpus46Model,
-			claudeHaiku45Model,
-		].includes(model);
+		const isClaudeModel = (model: string) => claudeModelIds.has(model);
 
 		const fabModelRequiresKey =
 			openAIModelIds.has(this.settings.fabSettings.model) ||

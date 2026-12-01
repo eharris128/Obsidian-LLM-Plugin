@@ -207,7 +207,7 @@ export const models: Record<string, Model> = {
 		type: claude,
 		endpoint: messages,
 		url: "/v1/messages",
-		contextWindow: 1_000_000,
+		contextWindow: 200_000,
 		maxOutputTokens: 128_000,
 	},
 	"Claude Opus 4.6": {
@@ -215,7 +215,7 @@ export const models: Record<string, Model> = {
 		type: claude,
 		endpoint: messages,
 		url: "/v1/messages",
-		contextWindow: 1_000_000,
+		contextWindow: 200_000,
 		maxOutputTokens: 128_000,
 	},
 	"Claude Haiku 4.5": {
@@ -441,6 +441,17 @@ export const claudeModelIds: Set<string> = new Set(
  */
 export function claudeAcceptsTemperature(model: string): boolean {
 	return /^claude-(3|opus-4-[0156]|opus-4(-\d{8})?$|sonnet-4-[056]|sonnet-4(-\d{8})?$|haiku-4-5)/.test(model);
+}
+
+/**
+ * `max_tokens` for a Claude request that doesn't set one: the model's output ceiling, capped at 64K
+ * (the plugin streams, so size is not a timeout risk) and 4096 for a model not in the catalog.
+ * Models that think by default spend output tokens on thinking, so a small cap can leave no room
+ * for the answer.
+ */
+export function claudeDefaultMaxTokens(model: string): number {
+	const ceiling = Object.values(models).find((m) => m.model === model)?.maxOutputTokens;
+	return Math.min(ceiling ?? 4096, 64_000);
 }
 
 export function buildOllamaModels(

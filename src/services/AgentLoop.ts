@@ -11,7 +11,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
 import { App } from "obsidian";
 import { ChatParams, PermissionMode } from "Types/types";
-import { claudeAcceptsTemperature } from "utils/models";
+import { claudeAcceptsTemperature, claudeDefaultMaxTokens } from "utils/models";
 import { ObsidianToolRegistry } from "services/ObsidianToolRegistry";
 import { toAnthropicTools, toOpenAITools } from "services/ToolAdapters";
 import { VaultIndexer } from "RAG/VaultIndexer";
@@ -141,7 +141,9 @@ export class AgentLoop {
 			// --- Streaming request ---
 			const stream = await client.messages.create({
 				model: params.model,
-				max_tokens: params.tokens || 4096,
+				// Models that think by default spend output tokens on thinking, so the default is the
+				// model's output ceiling rather than a small fixed number.
+				max_tokens: params.tokens || claudeDefaultMaxTokens(params.model),
 				// Newer Claude models return a 400 for temperature; see claudeAcceptsTemperature().
 				...(claudeAcceptsTemperature(params.model) && params.temperature !== undefined
 					? { temperature: params.temperature }
@@ -155,7 +157,11 @@ export class AgentLoop {
 			// Block accumulators keyed by index
 			interface TextAcc { type: "text"; text: string }
 			interface ToolAcc { type: "tool_use"; id: string; name: string; inputJson: string }
-			const blocks = new Map<number, TextAcc | ToolAcc>();
+			// Thinking blocks must be sent back unchanged with the tool results of the same turn, or the
+			// next request is rejected. Models that think by default (Fable 5.x, Opus 5.x) always produce them.
+			interface ThinkingAcc { type: "thinking"; thinking: string; signature: string }
+			interface RedactedThinkingAcc { type: "redacted_thinking"; data: string }
+			const blocks = new Map<number, TextAcc | ToolAcc | ThinkingAcc | RedactedThinkingAcc>();
 			let stopReason: string | null = null;
 			let seenFirstChunk = false;
 
@@ -172,6 +178,10 @@ export class AgentLoop {
 							name: cb.name,
 							inputJson: "",
 						});
+					} else if (cb.type === "thinking") {
+						blocks.set(event.index, { type: "thinking", thinking: "", signature: "" });
+					} else if (cb.type === "redacted_thinking") {
+						blocks.set(event.index, { type: "redacted_thinking", data: cb.data });
 					}
 				} else if (event.type === "content_block_delta") {
 					const block = blocks.get(event.index);
@@ -183,6 +193,10 @@ export class AgentLoop {
 						callbacks.onChunk(delta.text);
 					} else if (block?.type === "tool_use" && delta.type === "input_json_delta") {
 						block.inputJson += delta.partial_json;
+					} else if (block?.type === "thinking" && delta.type === "thinking_delta") {
+						block.thinking += delta.thinking;
+					} else if (block?.type === "thinking" && delta.type === "signature_delta") {
+						block.signature = delta.signature;
 					}
 				} else if (event.type === "message_delta") {
 					stopReason = event.delta.stop_reason ?? null;
@@ -204,6 +218,13 @@ export class AgentLoop {
 			for (const block of blocks.values()) {
 				if (block.type === "text") {
 					assistantContent.push({ type: "text", text: block.text });
+				} else if (block.type === "thinking") {
+					// A block without a signature can't be replayed (the API would reject it).
+					if (block.signature) {
+						assistantContent.push({ type: "thinking", thinking: block.thinking, signature: block.signature });
+					}
+				} else if (block.type === "redacted_thinking") {
+					assistantContent.push({ type: "redacted_thinking", data: block.data });
 				} else {
 					let input: Record<string, unknown> = {};
 					try { input = JSON.parse(block.inputJson || "{}"); } catch { /* ignore */ }

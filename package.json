@@ -12,6 +12,7 @@
 		"lint:manifest": "node scripts/check-manifest.mjs",
 		"lint:css": "node scripts/check-no-important.mjs",
 		"version": "node version-bump.mjs && git add manifest.json versions.json",
+		"test:unit": "node --import tsx --test test/unit/*.test.ts",
 		"test:e2e": "npm run build && tsc -noEmit -p test && node scripts/stage-plugin.mjs && wdio run ./wdio.conf.mts"
 	},
 	"keywords": [],

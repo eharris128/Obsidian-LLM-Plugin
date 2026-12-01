@@ -35,3 +35,6 @@ jobs:
       # Enforces the obsidianmd scorecard lint preset (must stay at zero warnings).
       - name: Lint
         run: npm run lint
+
+      - name: Unit tests
+        run: npm run test:unit

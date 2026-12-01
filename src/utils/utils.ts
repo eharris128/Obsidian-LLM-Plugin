@@ -19,7 +19,7 @@ import {
 // desktop-gated dynamic import() inside claudeCodeMessage().
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import { ensureSDKInstalled, getNativeBinaryPath } from "services/ClaudeAgentSDKInstaller";
-import { models, modelNames } from "utils/models";
+import { models, modelNames, claudeAcceptsTemperature } from "utils/models";
 import {
 	ChatParams,
 	ImageParams,
@@ -223,11 +223,18 @@ export async function getApiKeyValidity(providerKeyPair: ProviderKeyPair) {
 				apiKey: key,
 				dangerouslyAllowBrowser: true,
 			});
-			await client.messages.create({
-				model: claudeValidationModel,
-				max_tokens: 1,
-				messages: [{ role: "user", content: "Reply 'a'" }],
-			});
+			try {
+				await client.messages.create({
+					model: claudeValidationModel,
+					max_tokens: 1,
+					messages: [{ role: "user", content: "Reply 'a'" }],
+				});
+			} catch (error) {
+				// A key that authenticated but can't use the check model (not rolled out to the workspace
+				// yet, or restricted) is still a valid key. Anything else, 401 included, is not.
+				const status = getErrorStatus(error);
+				if (status !== 403 && status !== 404) throw error;
+			}
 			return { provider, valid: true };
 		} else if (provider === gemini) {
 			const client = new GoogleGenAI({ apiKey: key });
@@ -409,7 +416,8 @@ export async function claudeMessage(
 		model,
 		messages: messages.filter(m => m.role !== "system") as ClaudeMessage[],
 		max_tokens: tokens ?? 64_000,
-		temperature,
+		// Newer Claude models return a 400 for temperature; see claudeAcceptsTemperature().
+		...(claudeAcceptsTemperature(model) && temperature !== undefined ? { temperature } : {}),
 		stream: true,
 		...(systemContext ? { system: systemContext } : {}),
 	});

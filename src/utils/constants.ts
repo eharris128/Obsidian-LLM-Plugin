@@ -18,10 +18,16 @@ export const mistral = "mistral"
 
 export const claudeCodeEndpoint = "claudeCodeAgent"
 
+export const claudeFable52Model = "claude-fable-5-2"
+export const claudeOpus55Model = "claude-opus-5-5"
+export const claudeSonnet55Model = "claude-sonnet-5-5"
+export const claudeHaiku55Model = "claude-haiku-5-5"
+// Previous generation — kept so a model saved in someone's settings still resolves.
 export const claudeSonnet46Model = "claude-sonnet-4-6"
 export const claudeOpus46Model = "claude-opus-4-6"
 export const claudeHaiku45Model = "claude-haiku-4-5-20251001"
-export const claudeValidationModel = claudeSonnet46Model
+// Cheapest current model: the API-key check only needs a 1-token reply.
+export const claudeValidationModel = claudeHaiku55Model
 export const gemini2FlashStableModel = "gemini-2.0-flash"
 export const gemini2FlashLiteModel = "gemini-2.0-flash-lite"
 export const gemini25ProModel = "gemini-2.5-pro"

@@ -19,7 +19,7 @@ The LLM plugin supports multiple cloud and local providers. Each provider requir
 
 ### Anthropic Claude
 
-**Models:** Claude 3.5 Sonnet, Claude Sonnet 4.6, Claude Opus 4.6, Claude Haiku 4.5
+**Models:** Claude Fable 5.2, Claude Opus 5.5, Claude Sonnet 5.5, Claude Haiku 5.5, plus Claude Sonnet 4.6, Claude Opus 4.6 and Claude Haiku 4.5 (kept so a saved selection still works). New installs start on Claude Sonnet 5.5.
 
 **Setup:**
 1. Get an API key from [console.anthropic.com](https://console.anthropic.com)
@@ -28,6 +28,8 @@ The LLM plugin supports multiple cloud and local providers. Each provider requir
 **Features:**
 - Chat completions (streaming)
 - Claude Code agent mode (requires OAuth token)
+
+**Note:** Fable 5.x, Opus 5.x and Sonnet/Haiku 5.5 reject a temperature, so the Temperature setting is not sent to them (the setting says so when one of these is selected).
 
 ### Google Gemini
 

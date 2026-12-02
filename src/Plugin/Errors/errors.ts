@@ -1,5 +1,6 @@
 import { Notice } from "obsidian";
 import { getErrorMessage, getErrorStatus } from "utils/errorUtils";
+import { ClaudeCodeSetupError } from "services/ClaudeCodeLocator";
 
 export function settingsErrorHandling(params: Record<string, unknown>) {
     const settings = Object.keys(params)
@@ -46,8 +47,9 @@ export function errorMessages(error: unknown, params?: object) {
         new Notice("GPT4All is already working on another request. Please wait until that request is done to submit another prompt.")
     }
 
-    if(message.includes("SDK installation failed")) {
-        new Notice("Claude Code runtime SDK installation failed. Use the 'Download SDK' button in Settings → Anthropic → Claude Code to install it.", 10000);
+    // Claude Code isn't installed, is too old, or the location in settings is wrong: the message says what to do.
+    if (error instanceof ClaudeCodeSetupError) {
+        new Notice(error.message, 12000);
     }
 
     if (status === 429 || message.includes("Rate limit exceeded")) {

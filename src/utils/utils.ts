@@ -2,7 +2,7 @@ import LLMPlugin from "main";
 import { logger } from "./logger";
 import { Editor, Platform, requestUrl, RequestUrlParam } from "obsidian";
 import OpenAI from "openai";
-import Anthropic from "@anthropic-ai/sdk";
+import { createAnthropicClient } from "services/AnthropicClientFactory";
 import {
 	openAI,
 	claude,
@@ -18,8 +18,8 @@ import {
 // imports are safe (erased at compile time); the runtime import is the
 // desktop-gated dynamic import() inside claudeCodeMessage().
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
-import { ensureSDKInstalled, getNativeBinaryPath } from "services/ClaudeAgentSDKInstaller";
-import { models, modelNames, claudeAcceptsTemperature } from "utils/models";
+import { ensureClaudeCodeExecutable } from "services/ClaudeAgentSDKInstaller";
+import { models, modelNames } from "utils/models";
 import {
 	ChatParams,
 	ImageParams,
@@ -219,10 +219,7 @@ export async function getApiKeyValidity(providerKeyPair: ProviderKeyPair) {
 			await openaiClient.models.list();
 			return { provider, valid: true };
 		} else if (provider === claude) {
-			const client = new Anthropic({
-				apiKey: key,
-				dangerouslyAllowBrowser: true,
-			});
+			const client = createAnthropicClient(key);
 			try {
 				await client.messages.create({
 					model: claudeValidationModel,
@@ -329,11 +326,16 @@ export async function claudeCodeMessage(
 	linearWorkspaces: Array<{ name: string; apiKey: string }>,
 	cwd: string,
 	pluginDir: string,
+	/** Location of `claude` set in settings; empty means search for it. */
+	claudeCodePath: string,
+	/** The model to ask Claude Code for; undefined means Claude Code's own default. */
+	claudeCodeModel: string | undefined,
 	sessionId?: string,
 	canUseTool?: CanUseTool
 ) {
 	if (!Platform.isDesktop) throw new Error("Claude Code is only available on desktop.");
-	await ensureSDKInstalled(pluginDir);
+	// The user's own Claude Code; throws a ClaudeCodeSetupError saying what to fix if there isn't one.
+	const claudeCode = await ensureClaudeCodeExecutable(pluginDir, claudeCodePath);
 	patchEventsMaxListenersOnce();
 	// Desktop-gated lazy import: esbuild emits the bundled SDK as an __esm
 	// closure executed on first import(), keeping its module-scope Node
@@ -341,7 +343,6 @@ export async function claudeCodeMessage(
 	const { query: claudeCodeQuery } = await import("@anthropic-ai/claude-agent-sdk");
 	// eslint-disable-next-line @typescript-eslint/no-require-imports -- Node builtin; lazily required behind the Platform.isDesktop guard at function start
 	const { spawn } = require("child_process") as typeof import("child_process");
-	const cliPath = getNativeBinaryPath(pluginDir);
 
 	// Build MCP servers and allowedTools from workspace list
 	const mcpServers: Record<string, { type: "http"; url: string; headers: Record<string, string> }> = {};
@@ -364,7 +365,10 @@ export async function claudeCodeMessage(
 	const result = claudeCodeQuery({
 		prompt,
 		options: {
-			pathToClaudeCodeExecutable: cliPath,
+			pathToClaudeCodeExecutable: claudeCode.path,
+			...(claudeCodeModel ? { model: claudeCodeModel } : {}),
+			// Only an old downloaded copy needs "argv"; the user's own Claude Code takes them over stdin.
+			mcpServersDelivery: claudeCode.mcpDelivery,
 			...(sessionId ? { resume: sessionId } : {}),
 			spawnClaudeCodeProcess: (options: { command: string; args: string[]; cwd?: string; env?: Record<string, string | undefined> }) => {
 				return spawn(options.command, options.args, {
@@ -385,8 +389,9 @@ export async function claudeCodeMessage(
 				append: `You are running inside the user's Obsidian plugin. The current working directory (${cwd}) is the root of the user's Obsidian vault. When the user mentions notes, canvases, files or folders (e.g. "Main canvas"), look for them inside this vault first (use Glob/Grep/Read within the working directory) rather than searching the home directory. Obsidian notes are Markdown files; .canvas files are JSON Canvas (a "nodes" and "edges" array; a text note is a node of type "text" with id, x, y, width, height and text).`,
 			},
 			env: {
-				...process.env,
-				CLAUDE_CODE_OAUTH_TOKEN: oauthToken,
+				...claudeCode.env,
+				// A Claude Code that is signed in on this computer doesn't need the plugin's own token.
+				...(oauthToken ? { CLAUDE_CODE_OAUTH_TOKEN: oauthToken } : {}),
 			},
 		},
 	});
@@ -397,12 +402,9 @@ export async function claudeMessage(
 	params: ChatParams,
 	Claude_API_KEY: string
 ) {
-	const client = new Anthropic({
-		apiKey: Claude_API_KEY,
-		dangerouslyAllowBrowser: true,
-	});
+	const client = createAnthropicClient(Claude_API_KEY);
 
-	const { model, messages, tokens, temperature, systemContext } = params;
+	const { model, messages, tokens, systemContext } = params;
 
 	// Anthropic SDK Docs - https://github.com/anthropics/anthropic-sdk-typescript/blob/HEAD/helpers.md#messagestream-api
 	// Claude API requires max_tokens — omitting it is an error. When the caller
@@ -416,8 +418,7 @@ export async function claudeMessage(
 		model,
 		messages: messages.filter(m => m.role !== "system") as ClaudeMessage[],
 		max_tokens: tokens ?? 64_000,
-		// Newer Claude models return a 400 for temperature; see claudeAcceptsTemperature().
-		...(claudeAcceptsTemperature(model) && temperature !== undefined ? { temperature } : {}),
+		// No temperature: API version 2026-10-21 (sent by SDK 1.x) rejects temperature/top_p/top_k on every Claude model.
 		stream: true,
 		...(systemContext ? { system: systemContext } : {}),
 	});

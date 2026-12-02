@@ -46,7 +46,7 @@ import { CHATS_VIEW_TYPE, ChatsView } from "Plugin/ChatsView/ChatsView";
 import { CHAT_DETAILS_VIEW_TYPE, ChatDetailsView } from "Plugin/ChatDetailsView/ChatDetailsView";
 import SettingsView from "Settings/SettingsView";
 import { getApiKeyValidity } from "utils/utils";
-import { models, modelNames, buildOllamaModels, buildLMStudioModels, openAIModelIds, claudeModelIds } from "utils/models";
+import { models, modelNames, buildOllamaModels, buildLMStudioModels, openAIModelIds, claudeModelIds, isClaudeCodeModel } from "utils/models";
 import {
 	messages as messagesEndpoint,
 	claudeSonnet55Model,
@@ -86,6 +86,8 @@ export interface LLMPluginSettings {
 	chatHistoryFolder: string;
 	claudeAPIKey: string;
 	claudeCodeOAuthToken: string;
+	/** Full path of the `claude` executable; empty means search for it automatically. */
+	claudeCodePath: string;
 	linearWorkspaces: Array<{ name: string; apiKey: string }>;
 	geminiAPIKey: string;
 	mistralAPIKey: string;
@@ -205,6 +207,7 @@ export const DEFAULT_SETTINGS: LLMPluginSettings = {
 	claudeAPIKey: "",
 	mistralAPIKey: "",
 	claudeCodeOAuthToken: "",
+	claudeCodePath: "",
 	linearWorkspaces: [],
 	geminiAPIKey: "",
 	GPT4AllStreaming: false,
@@ -1473,7 +1476,7 @@ export default class LLMPlugin extends Plugin {
 
 		settingsObjects.forEach((settings) => {
 			const model = settings.model;
-			if (model === "claude-code") {
+			if (isClaudeCodeModel(model)) {
 				// Claude Code uses OAuth token, not an API key — skip API validation
 			} else if (claudeModelIds.has(model)) {
 				activeClaudeModel = true;
@@ -1539,19 +1542,19 @@ export default class LLMPlugin extends Plugin {
 		const fabModelRequiresKey =
 			openAIModelIds.has(this.settings.fabSettings.model) ||
 			isClaudeModel(this.settings.fabSettings.model) ||
-			this.settings.fabSettings.model === "claude-code" ||
+			isClaudeCodeModel(this.settings.fabSettings.model) ||
 			isGeminiModel(this.settings.fabSettings.model);
 
 		const widgetModelRequresKey =
 			openAIModelIds.has(this.settings.widgetSettings.model) ||
 			isClaudeModel(this.settings.widgetSettings.model) ||
-			this.settings.widgetSettings.model === "claude-code" ||
+			isClaudeCodeModel(this.settings.widgetSettings.model) ||
 			isGeminiModel(this.settings.widgetSettings.model);
 
 		const modalModelRequresKey =
 			openAIModelIds.has(this.settings.modalSettings.model) ||
 			isClaudeModel(this.settings.modalSettings.model) ||
-			this.settings.modalSettings.model === "claude-code" ||
+			isClaudeCodeModel(this.settings.modalSettings.model) ||
 			isGeminiModel(this.settings.modalSettings.model);
 
 		const activeModelRequiresKey =

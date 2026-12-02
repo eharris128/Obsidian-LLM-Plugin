@@ -77,9 +77,10 @@ import {
 import { AgentLoop, AgentCallbacks } from "services/AgentLoop";
 import { getToolTier, effectivePermissionMode } from "Plugin/ObsidianAgent/ToolSupportTier";
 import OpenAI from "openai";
-import Anthropic from "@anthropic-ai/sdk";
+import { createAnthropicClient } from "services/AnthropicClientFactory";
+import { getClaudeCodeStatus, isClaudeCodeKnownInstalled } from "services/ClaudeAgentSDKInstaller";
 import { GoogleGenAI } from "@google/genai";
-import { models, modelNames } from "utils/models";
+import { models, modelNames, claudeCodeModelArg } from "utils/models";
 import { Header } from "./Header";
 import { MessageStore } from "./MessageStore";
 import { FileSelector } from "./FileSelector";
@@ -503,9 +504,15 @@ export class ChatContainer extends Component {
 				throw new Error(`No ${providerLabel} API key configured. Add one in Settings.`);
 			}
 		}
-		if (modelEndpoint === claudeCodeEndpoint) {
-			if (!this.plugin.settings.claudeCodeOAuthToken) {
-				throw new Error("No Claude Code OAuth token");
+		if (modelEndpoint === claudeCodeEndpoint && !this.plugin.settings.claudeCodeOAuthToken?.trim()) {
+			// A Claude Code that is installed and signed in on this computer needs no token from the plugin.
+			const status = Platform.isDesktop
+				? await getClaudeCodeStatus(this.claudeCodePluginDir(), this.plugin.settings.claudeCodePath ?? "")
+				: null;
+			if (status?.kind !== "installed") {
+				throw new Error(
+					"No Claude Code OAuth token. Install Claude Code and sign in, or add a token in Settings → Anthropic → Claude Code."
+				);
 			}
 		}
 		const params = this.getParams(modelEndpoint, model, modelType);
@@ -523,12 +530,15 @@ export class ChatContainer extends Component {
 				// eslint-disable-next-line @typescript-eslint/no-require-imports -- Node builtin; desktop-only lazy require inside the Platform.isDesktop ternary
 				? (require("path") as typeof import("path")).join(vaultPath, this.plugin.manifest.dir ?? "")
 				: "";
+			const requestedClaudeModel = claudeCodeModelArg(model);
 			const stream = await claudeCodeMessage(
 				this.prompt,
 				this.plugin.settings.claudeCodeOAuthToken,
 				this.plugin.settings.linearWorkspaces,
 				vaultPath,
 				pluginDir,
+				this.plugin.settings.claudeCodePath ?? "",
+				requestedClaudeModel,
 				this.claudeCodeSessionId ?? undefined,
 				this.claudeCodeCanUseTool.bind(this)
 			);
@@ -540,6 +550,8 @@ export class ChatContainer extends Component {
 				type?: string;
 				subtype?: string;
 				session_id?: string;
+				/** Set on the "init" system message: the model Claude Code is actually running. */
+				model?: string;
 				tool_name?: string;
 				usage?: { input_tokens?: number; output_tokens?: number };
 				message?: { content?: Array<{ type?: string; text?: string; name?: string }> };
@@ -551,6 +563,12 @@ export class ChatContainer extends Component {
 				// Capture session ID from first message
 				if (!this.claudeCodeSessionId && msg.session_id) {
 					this.claudeCodeSessionId = msg.session_id ?? null;
+				}
+				// Switching the model partway through a chat resumes the same Claude Code session with a
+				// new --model. If Claude Code reports a different model than the one chosen, say so.
+				if (requestedClaudeModel && msg.type === "system" && msg.subtype === "init" && msg.model
+					&& !msg.model.startsWith(requestedClaudeModel)) {
+					new Notice(`Claude Code is running ${msg.model}, not the ${requestedClaudeModel} you chose.`, 8000);
 				}
 				if (msg.type === "assistant") {
 					for (const block of msg.message?.content ?? []) {
@@ -2483,10 +2501,7 @@ export class ChatContainer extends Component {
 
 		// ── Claude ────────────────────────────────────────────────────────
 		if (modelType === claude) {
-			const client = new Anthropic({
-				apiKey: this.plugin.settings.claudeAPIKey,
-				dangerouslyAllowBrowser: true,
-			});
+			const client = createAnthropicClient(this.plugin.settings.claudeAPIKey);
 			const resp = await client.messages.create({
 				model,
 				max_tokens: 20,
@@ -2531,6 +2546,30 @@ export class ChatContainer extends Component {
 		parentElement.scrollTo(0, 9999);
 	}
 
+	/** `<vault>/<plugin folder>`, where an old plugin version may have downloaded a Claude Code copy. */
+	private claudeCodePluginDir(): string {
+		if (!Platform.isDesktop) return "";
+		const vaultPath = (this.plugin.app.vault.adapter as unknown as AdapterWithBasePath).basePath ?? "";
+		// eslint-disable-next-line @typescript-eslint/no-require-imports -- Node builtin; desktop-only lazy require behind the Platform.isDesktop guard
+		return (require("path") as typeof import("path")).join(vaultPath, this.plugin.manifest.dir ?? "");
+	}
+
+	private claudeCodeSearchStarted = false;
+
+	/**
+	 * Whether the user's own Claude Code is known to be installed. The menu can't wait for a search,
+	 * so the first call starts one in the background and refreshes the model menu when it finds one.
+	 */
+	private claudeCodeAvailable(): boolean {
+		if (isClaudeCodeKnownInstalled()) return true;
+		if (!Platform.isDesktop || this.claudeCodeSearchStarted) return false;
+		this.claudeCodeSearchStarted = true;
+		void getClaudeCodeStatus(this.claudeCodePluginDir(), this.plugin.settings.claudeCodePath ?? "").then((status) => {
+			if (status.kind === "installed") this.syncModelDropdown();
+		});
+		return false;
+	}
+
 	/** Returns true if the user has configured at least one model provider. */
 	private hasAnyModelConfigured(): boolean {
 		const s = this.plugin.settings;
@@ -2538,6 +2577,7 @@ export class ChatContainer extends Component {
 			s.openAIAPIKey?.trim() ||
 			s.claudeAPIKey?.trim() ||
 			s.claudeCodeOAuthToken?.trim() ||
+			isClaudeCodeKnownInstalled() ||
 			s.geminiAPIKey?.trim() ||
 			s.mistralAPIKey?.trim() ||
 			(s.ollamaModels?.length ?? 0) > 0 ||
@@ -3249,8 +3289,9 @@ export class ChatContainer extends Component {
 			// model can still sync in via data.json, but never offer it on mobile.
 			if (type === claudeCode && !Platform.isDesktop) continue;
 			if (type === claude && !claudeAPIKey) continue;
-			// Claude Code authenticates with its own OAuth token, not the Anthropic API key.
-			if (type === claudeCode && !this.plugin.settings.claudeCodeOAuthToken?.trim()) continue;
+			// Claude Code needs either the plugin's OAuth token or a Claude Code that is installed (and so
+			// signed in on this computer). Not the Anthropic API key.
+			if (type === claudeCode && !this.plugin.settings.claudeCodeOAuthToken?.trim() && !this.claudeCodeAvailable()) continue;
 			if (type === gemini && !geminiAPIKey) continue;
 			if (type === mistral && !mistralAPIKey) continue;
 			const opt = activeDocument.createElement("option");
@@ -4882,10 +4923,7 @@ export class ChatContainer extends Component {
 
 		if (modelType === claude) {
 			return async (system: string, user: string) => {
-				const client = new Anthropic({
-					apiKey: this.plugin.settings.claudeAPIKey,
-					dangerouslyAllowBrowser: true,
-				});
+				const client = createAnthropicClient(this.plugin.settings.claudeAPIKey);
 				const resp = await client.messages.create({
 					model,
 					max_tokens: 1024,

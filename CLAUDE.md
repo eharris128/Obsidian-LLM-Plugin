@@ -122,7 +122,7 @@ Shared conventions across features: Skills/Projects/Assistants/Memories folders 
 
 The Local Chat app's `packages/providers` (OpenAI-compatible, Anthropic, Gemini adapters) is copied into `src/vendor/providers` by `node scripts/sync-providers.mjs [path-to-app]` so a fix is made once for both projects. The app's repo is private, so this is a copy, not a submodule (CI and release builds can't check it out). **Never edit the copy**: change it in the app, run the script, commit the result. `SOURCE` records the app commit. The folder is excluded from eslint (the app lints and tests it) and the script writes the plugin's own `index.ts`, which exports only what the plugin uses.
 
-Adapters take an injected `FetchLike`: `createProviderFetch()` (`services/providerTransport.ts`) gives the page's `fetch` on desktop (streams) and `requestUrl` on mobile (no CORS, but the reply arrives at once). The Obsidian-free logic is in `services/ProviderFetch.ts` and is unit tested. The adapters are not wired into chat yet; the old per-provider code in `utils/utils.ts` is still what runs.
+Adapters take an injected `FetchLike`: `createProviderFetch()` (`services/providerTransport.ts`) gives the page's `fetch` on desktop (streams) and `requestUrl` on mobile (no CORS, but the reply arrives at once). The Obsidian-free logic is in `services/ProviderFetch.ts` and is unit tested. On mobile an aborted request can't be cancelled (`requestUrl` has no abort), so Stop hides the reply but the provider still finishes and bills it. The adapters are not wired into chat yet; the old per-provider code in `utils/utils.ts` is still what runs.
 
 ## Known Pitfalls
 

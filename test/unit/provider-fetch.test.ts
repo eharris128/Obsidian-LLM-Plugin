@@ -94,3 +94,18 @@ test("Anthropic adapter on SDK 1.x: sends x-api-key (no bearer), never temperatu
 	assert.equal(headers["authorization"], undefined);
 	assert.equal("temperature" in (JSON.parse(seen[0].body ?? "{}") as object), false);
 });
+
+test("window fetch: passes method, headers, body and the abort signal through, and omits a missing body", async () => {
+	const { windowFetchLike } = await import("../../src/services/ProviderFetch");
+	const seen: Array<[string, Record<string, unknown>]> = [];
+	const fake = async (url: string, init: Record<string, unknown>) => {
+		seen.push([url, init]);
+		return { status: 200, headers: { get: () => null }, text: async () => "ok" };
+	};
+	const controller = new AbortController();
+	await windowFetchLike(fake)("https://x.test/a", { method: "POST", headers: { A: "b" }, body: "{}", signal: controller.signal });
+	assert.deepEqual(seen[0][1], { method: "POST", headers: { A: "b" }, body: "{}", signal: controller.signal });
+	await windowFetchLike(fake)("https://x.test/b", { method: "GET", headers: {} });
+	assert.equal("body" in seen[1][1], false);
+	assert.equal("signal" in seen[1][1], false);
+});

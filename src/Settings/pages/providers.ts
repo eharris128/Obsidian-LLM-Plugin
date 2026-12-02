@@ -5,7 +5,8 @@ import { getClaudeCodeStatus, type ClaudeCodeStatus } from "services/ClaudeAgent
 import { CLAUDE_CODE_INSTALL_URL, MIN_CLAUDE_CODE_VERSION } from "services/ClaudeCodeLocator";
 import { setSecretName, storeCredential, type CredentialField } from "services/Secrets";
 import { getErrorMessage } from "utils/errorUtils";
-import { GPT4All } from "utils/constants";
+import { claude, gemini, GPT4All, mistral, openAI } from "utils/constants";
+import { type DiscoverableProvider } from "services/ModelDiscovery";
 import { buildLMStudioModels, buildOllamaModels, modelNames, models } from "utils/models";
 import { fetchLMStudioModels, fetchOllamaContextWindows, fetchOllamaModels, getGpt4AllPath } from "utils/utils";
 
@@ -207,6 +208,7 @@ export function anthropicItems(ctx: SettingsContext): SettingDefinitionItem[] {
 					if (!key) throw new Error("No API key configured.");
 					return probeAnthropic({ "x-api-key": key }, "✓ API key is valid.");
 				}),
+				cloudModelsRow(ctx, claude, "Anthropic"),
 			],
 		},
 		{
@@ -259,14 +261,27 @@ export function anthropicItems(ctx: SettingsContext): SettingDefinitionItem[] {
 	];
 }
 
+/** "Refresh models" for a cloud provider: lists what the key can use and adds the new models to the dropdowns. */
+function cloudModelsRow(ctx: SettingsContext, provider: DiscoverableProvider, label: string): SettingGroupItem {
+	const { plugin } = ctx;
+	return refreshModelsRow({
+		baseDesc: `Ask ${label} which models your key can use. New models are added to the model dropdowns; this also happens in the background once a day.`,
+		discovered: () => (plugin.settings.discoveredModels[provider] ?? []).map((m) => m.id),
+		fetchFailed: `Couldn't list ${label} models. Check the API key and your connection.`,
+		refresh: async () => {
+			await plugin.refreshDiscoveredModels(provider);
+		},
+	});
+}
+
 export const openAIItems = (ctx: SettingsContext): SettingDefinitionItem[] => [
-	{ type: "group", items: [apiKeyRow(ctx, API_KEYS.openai)] },
+	{ type: "group", items: [apiKeyRow(ctx, API_KEYS.openai), cloudModelsRow(ctx, openAI, "OpenAI")] },
 ];
 export const geminiItems = (ctx: SettingsContext): SettingDefinitionItem[] => [
-	{ type: "group", items: [apiKeyRow(ctx, API_KEYS.gemini)] },
+	{ type: "group", items: [apiKeyRow(ctx, API_KEYS.gemini), cloudModelsRow(ctx, gemini, "Gemini")] },
 ];
 export const mistralItems = (ctx: SettingsContext): SettingDefinitionItem[] => [
-	{ type: "group", items: [apiKeyRow(ctx, API_KEYS.mistral)] },
+	{ type: "group", items: [apiKeyRow(ctx, API_KEYS.mistral), cloudModelsRow(ctx, mistral, "Mistral")] },
 ];
 
 const MODEL_LIST_DESC_CLS = "llm-settings-ollama-models";

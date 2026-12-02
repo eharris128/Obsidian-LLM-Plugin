@@ -19,7 +19,7 @@ import {
 // desktop-gated dynamic import() inside claudeCodeMessage().
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import { ensureClaudeCodeExecutable } from "services/ClaudeAgentSDKInstaller";
-import { models, modelNames } from "utils/models";
+import { models, modelNames, chatSamplingParams } from "utils/models";
 import {
 	ChatParams,
 	ImageParams,
@@ -443,8 +443,7 @@ export async function openAIMessage(
 			{
 				model,
 				messages,
-				...(tokens ? { max_tokens: tokens } : {}),
-				temperature,
+				...chatSamplingParams(model, tokens, temperature),
 				stream: true,
 				stream_options: { include_usage: true },
 			},

@@ -12,7 +12,7 @@ import { createAnthropicClient } from "services/AnthropicClientFactory";
 import OpenAI from "openai";
 import { App } from "obsidian";
 import { ChatParams, PermissionMode } from "Types/types";
-import { claudeDefaultMaxTokens } from "utils/models";
+import { chatSamplingParams, claudeDefaultMaxTokens } from "utils/models";
 import { ObsidianToolRegistry } from "services/ObsidianToolRegistry";
 import { toAnthropicTools, toOpenAITools } from "services/ToolAdapters";
 import { VaultIndexer } from "RAG/VaultIndexer";
@@ -321,8 +321,7 @@ export class AgentLoop {
 				messages,
 				tools,
 				tool_choice: "auto",
-				...(params.tokens ? { max_tokens: params.tokens } : {}),
-				temperature: params.temperature,
+				...chatSamplingParams(params.model, params.tokens, params.temperature),
 				stream: true,
 			});
 

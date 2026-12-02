@@ -1,5 +1,5 @@
 import { Model } from "Types/types";
-import { claude, claudeCode, claudeCodeEndpoint, chat, gemini, gemini2FlashStableModel, gemini2FlashLiteModel, gemini25ProModel, gemini25FlashModel, gemini25FlashLiteModel, gemini3ProPreviewModel, geminiFlashLatestModel, geminiFlashLiteLatestModel, GPT4All, images, messages, ollama, lmStudio, mistral, claudeFable52Model, claudeOpus55Model, claudeSonnet55Model, claudeHaiku55Model, claudeSonnet46Model, claudeOpus46Model, claudeHaiku45Model } from "utils/constants"
+import { openAI, claude, claudeCode, claudeCodeEndpoint, chat, gemini, gemini2FlashStableModel, gemini2FlashLiteModel, gemini25ProModel, gemini25FlashModel, gemini25FlashLiteModel, gemini3ProPreviewModel, geminiFlashLatestModel, geminiFlashLiteLatestModel, GPT4All, images, messages, ollama, lmStudio, mistral, claudeFable52Model, claudeOpus55Model, claudeSonnet55Model, claudeHaiku55Model, claudeSonnet46Model, claudeOpus46Model, claudeHaiku45Model } from "utils/constants"
 
 export const openAIModels: Record<string, Model> = {
 	"ChatGPT-3.5 turbo": {
@@ -531,4 +531,25 @@ export function buildLMStudioModels(lmStudioModelNames: string[]): { models: Rec
 		lmStudioNames[name] = displayName;
 	}
 	return { models: lmStudioModels, names: lmStudioNames };
+}
+
+/**
+ * OpenAI's reasoning models (the o-series and gpt-5 and later) take `max_completion_tokens` instead of
+ * `max_tokens` and only accept the default temperature, so a request that sends either is refused.
+ */
+export function isOpenAIReasoningModel(id: string): boolean {
+	if (!/^(o\d|gpt-([5-9]|\d{2,}))/.test(id) || /chat/.test(id)) return false;
+	// A model another provider serves under a similar id (a local model, say) isn't OpenAI's.
+	const listed = Object.values(models).find((m) => m.model === id);
+	return !listed || listed.type === openAI;
+}
+
+/** The token-limit and temperature fields of an OpenAI-style chat request, in the form the model accepts. */
+export function chatSamplingParams(
+	id: string,
+	tokens: number | undefined,
+	temperature: number | undefined,
+): { max_tokens?: number; max_completion_tokens?: number; temperature?: number } {
+	if (isOpenAIReasoningModel(id)) return tokens ? { max_completion_tokens: tokens } : {};
+	return { ...(tokens ? { max_tokens: tokens } : {}), ...(temperature === undefined ? {} : { temperature }) };
 }

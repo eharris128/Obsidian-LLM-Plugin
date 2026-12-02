@@ -206,7 +206,7 @@ export function anthropicItems(ctx: SettingsContext): SettingDefinitionItem[] {
 				testRow("Test Claude API key", "Verify your API key is valid and can reach the Anthropic API.", async () => {
 					const key = plugin.settings.claudeAPIKey?.trim();
 					if (!key) throw new Error("No API key configured.");
-					return probeAnthropic({ "x-api-key": key }, "✓ API key is valid.");
+					return probeAnthropic({ "x-api-key": key }, "✓ API key accepted. This doesn't check that your account has credit.");
 				}),
 				cloudModelsRow(ctx, claude, "Anthropic"),
 			],

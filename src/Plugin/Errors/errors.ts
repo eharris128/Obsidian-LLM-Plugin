@@ -49,21 +49,27 @@ export function errorMessages(error: unknown, params?: object) {
         new Notice(error.message, 12000);
     }
 
+    const lower = message.toLowerCase();
+    const rateLimited = status === 429 || message.includes("Rate limit exceeded");
+    const outOfCredit = status === 402 || lower.includes("credit balance") || lower.includes("insufficient credits") || lower.includes("billing");
+    const badKey = status === 401 || lower.includes("authentication") || lower.includes("invalid x-api-key") || (lower.includes("api key") && lower.includes("missing"));
+
     // An error from a shared provider adapter already says what went wrong ("Couldn't reach ollama: …",
-    // "ollama didn't start answering within 60 seconds"). The statuses handled below have their own notices.
-    if (error instanceof ProviderError && status !== 401 && status !== 402 && status !== 429) {
+    // "ollama didn't start answering within 60 seconds"). The cases below have their own notices, so it
+    // is only shown when none of them applies (a billing error would otherwise show twice).
+    if (error instanceof ProviderError && !rateLimited && !outOfCredit && !badKey) {
         new Notice(message, 8000);
     }
 
-    if (status === 429 || message.includes("Rate limit exceeded")) {
+    if (rateLimited) {
         new Notice(message, 8000);
     }
 
-    if (status === 402 || message.toLowerCase().includes("credit balance") || message.toLowerCase().includes("insufficient credits") || message.toLowerCase().includes("billing")) {
+    if (outOfCredit) {
         new Notice("Your API credit balance is too low. Add credits at console.anthropic.com/settings/billing.", 10000);
     }
 
-    if (status === 401 || message.toLowerCase().includes("authentication") || message.toLowerCase().includes("invalid x-api-key") || (message.toLowerCase().includes("api key") && message.toLowerCase().includes("missing"))) {
+    if (badKey) {
         new Notice("Invalid or missing API key. Check your key in Settings → Model Providers.", 8000);
     }
 }

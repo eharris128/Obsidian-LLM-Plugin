@@ -1,7 +1,6 @@
 import LLMPlugin from "main";
 import { logger } from "./logger";
 import { Editor, Platform, requestUrl } from "obsidian";
-import OpenAI from "openai";
 import {
 	openAI,
 	claude,
@@ -17,9 +16,9 @@ import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import { ensureClaudeCodeExecutable } from "services/ClaudeAgentSDKInstaller";
 import { models, modelNames } from "utils/models";
 import { createProvider } from "services/ChatProviders";
-import { createProviderFetch } from "services/providerTransport";
+import { openAIGenerateImages } from "services/ProviderApi";
+import { createApiRequest, createProviderFetch } from "services/providerTransport";
 import {
-	ChatParams,
 	ImageParams,
 	ProviderKeyPair,
 	ViewSettings,
@@ -235,46 +234,23 @@ export async function claudeCodeMessage(
 
 /** OpenAI image generation. (Chat goes through the shared provider adapters; see services/ChatProviders.ts.) */
 export async function openAIMessage(
-	params: ChatParams | ImageParams,
+	params: ImageParams,
 	OpenAI_API_Key: string,
 	endpoint: string,
 	endpointType: string
-) {
-	const openai = new OpenAI({
+): Promise<string[] | undefined> {
+	if (endpointType !== images) return undefined;
+	const { prompt, model, quality, size, numberOfImages, response_format } = params;
+	// Image generation can take a minute or two: five minutes before giving up.
+	return openAIGenerateImages(createApiRequest({ timeoutMs: 5 * 60_000 }), {
 		apiKey: OpenAI_API_Key,
-		dangerouslyAllowBrowser: true,
+		model,
+		prompt,
+		size,
+		quality: quality ?? "auto",
+		n: numberOfImages,
+		responseFormat: response_format,
 	});
-
-	if (endpointType === images) {
-		const {
-			prompt,
-			model,
-			quality,
-			size,
-			numberOfImages,
-			response_format,
-		} = params as ImageParams;
-		const validQualities: string[] = ["low", "medium", "high", "auto"];
-		const normalizedQuality = validQualities.includes(quality ?? "")
-			? quality : "auto";
-		const image = await openai.images.generate({
-			model,
-			prompt,
-			size: size,
-			quality: normalizedQuality,
-			n: numberOfImages,
-			response_format: response_format ?? "url",
-		});
-		const imageURLs: string[] = [];
-		image.data?.map((image) => {
-			if (image.b64_json) {
-				imageURLs.push(`data:image/png;base64,${image.b64_json}`);
-			} else {
-				imageURLs.push(image.url!);
-			}
-		});
-		return imageURLs;
-	}
 }
 
 export function getViewInfo(

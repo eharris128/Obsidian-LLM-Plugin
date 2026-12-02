@@ -9,47 +9,12 @@
  * which backend is active.
  */
 
-import OpenAI from "openai";
 import { Platform, requestUrl, RequestUrlResponse } from "obsidian";
 import type LLMPlugin from "main";
 import { getErrorMessage } from "utils/errorUtils";
-
-/**
- * Hand-built multipart/form-data encoder for requestUrl, which accepts only
- * string/ArrayBuffer bodies. The payload is fully buffered before calling, so
- * the encoding is lossless. Isolated as a standalone helper for easy revert
- * if requestUrl ever gains FormData support.
- */
-async function encodeMultipartFormData(
-	fields: Record<string, string>,
-	file: { fieldName: string; filename: string; mimeType: string; blob: Blob },
-): Promise<{ body: ArrayBuffer; contentType: string }> {
-	const boundary = "----obsidian-llm-" + Math.random().toString(36).slice(2);
-	const encoder = new TextEncoder();
-	const parts: Uint8Array[] = [];
-	for (const [name, value] of Object.entries(fields)) {
-		parts.push(encoder.encode(
-			`--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`
-		));
-	}
-	// The sidecar routes on filename and content type — keep both intact,
-	// but strip quotes that would break the Content-Disposition header.
-	const safeName = file.filename.replace(/"/g, "'");
-	parts.push(encoder.encode(
-		`--${boundary}\r\nContent-Disposition: form-data; name="${file.fieldName}"; filename="${safeName}"\r\nContent-Type: ${file.mimeType}\r\n\r\n`
-	));
-	parts.push(new Uint8Array(await file.blob.arrayBuffer()));
-	parts.push(encoder.encode(`\r\n--${boundary}--\r\n`));
-
-	const total = parts.reduce((n, p) => n + p.byteLength, 0);
-	const body = new Uint8Array(total);
-	let offset = 0;
-	for (const p of parts) {
-		body.set(p, offset);
-		offset += p.byteLength;
-	}
-	return { body: body.buffer, contentType: `multipart/form-data; boundary=${boundary}` };
-}
+import { encodeMultipartFormData } from "services/Multipart";
+import { openAIListModels, openAITranscribe } from "services/ProviderApi";
+import { createApiRequest } from "services/providerTransport";
 
 // ── Shared result type ──────────────────────────────────────────────────────
 
@@ -159,38 +124,19 @@ export class WhisperService {
 
 	// ── OpenAI backend ────────────────────────────────────────────────────
 
-	private buildOpenAIClient(): OpenAI {
-		return new OpenAI({
-			apiKey: this.plugin.settings.openAIAPIKey,
-			dangerouslyAllowBrowser: true,
-		});
-	}
-
 	private async transcribeBlobOpenAI(
 		audioBlob: Blob,
 		filename: string,
 	): Promise<TranscriptResult> {
 		const { language } = this.plugin.settings.whisperSettings;
-		const openai = this.buildOpenAIClient();
-
-		const file = new File([audioBlob], filename, { type: audioBlob.type });
-
 		// verbose_json gives us segments and language info.
-		const response = await openai.audio.transcriptions.create({
-			file,
-			model: "whisper-1",
-			response_format: "verbose_json",
-			...(language ? { language } : {}),
+		// Long recordings take a while to upload and transcribe: ten minutes before giving up.
+		const raw = await openAITranscribe(createApiRequest({ timeoutMs: 10 * 60_000 }), {
+			apiKey: this.plugin.settings.openAIAPIKey,
+			blob: audioBlob,
+			filename,
+			language: language || undefined,
 		});
-
-		// OpenAI returns the verbose_json shape when response_format is "verbose_json"
-		type VerboseJson = {
-			text?: string;
-			language?: string;
-			duration?: number;
-			segments?: Array<{ start?: number; end?: number; text?: string }>;
-		};
-		const raw = response as VerboseJson;
 		const segments: TranscriptSegment[] = (raw.segments ?? []).map((s) => ({
 			start: s.start ?? 0,
 			end:   s.end   ?? 0,
@@ -211,8 +157,7 @@ export class WhisperService {
 			return { ok: false, error: "No OpenAI API key configured." };
 		}
 		// Lightweight check — just validate the key by listing models.
-		const openai = this.buildOpenAIClient();
-		await openai.models.list();
+		await openAIListModels(createApiRequest({ timeoutMs: 30_000 }), key);
 		return { ok: true, model: "whisper-1 (OpenAI)" };
 	}
 

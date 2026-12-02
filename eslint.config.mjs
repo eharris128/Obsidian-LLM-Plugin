@@ -77,6 +77,20 @@ export default tseslint.config(
 		},
 	},
 	{
+		// src/vendor is the app's provider package, copied in by scripts/sync-providers.mjs. It is linted
+		// like the rest, except for rules that don't fit shared code that must not name a platform:
+		// `globalThis` (not `window`, which the Tauri app and Obsidian popouts differ on) and `no-undef`
+		// (TypeScript already checks names), and one redundant-cast check. The app lints and tests it too.
+		files: ["src/vendor/**"],
+		rules: {
+			"obsidianmd/no-global-this": "off",
+			"no-undef": "off",
+			// an assertion the app needs (older SDK types) can be redundant against the plugin's SDK
+			"@typescript-eslint/no-unnecessary-type-assertion": "off",
+			"@typescript-eslint/no-unused-vars": ["error", { args: "none", varsIgnorePattern: "^_" }],
+		},
+	},
+	{
 		ignores: ["node_modules/", "main.js"],
 	},
 );

@@ -19,7 +19,8 @@
       "ES5",
       "ES6",
       "ES7",
-      "ES2022.Error"
+      "ES2022.Error",
+      "ES2022.Array"
     ]
   },
   "include": [

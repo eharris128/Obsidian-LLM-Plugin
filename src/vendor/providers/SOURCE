@@ -1,0 +1,4 @@
+Copied from the Local Chat app (packages/providers/src) by scripts/sync-providers.mjs.
+Do not edit these files here: change them in the app and run the script again.
+commit: ed4529359c70d9edb140b5675deb8f9a3aa577b7
+files: 9

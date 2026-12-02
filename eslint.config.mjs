@@ -77,6 +77,7 @@ export default tseslint.config(
 		},
 	},
 	{
-		ignores: ["node_modules/", "main.js"],
+		// src/vendor is the app's provider package, copied in by scripts/sync-providers.mjs; the app lints and tests it.
+		ignores: ["node_modules/", "main.js", "src/vendor/"],
 	},
 );

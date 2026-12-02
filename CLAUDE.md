@@ -94,7 +94,8 @@ Chat, conversation titles, memory extraction and API-key checks for **every prov
 
 - OpenAI, Mistral (`https://api.mistral.ai/v1`), Ollama (`http://localhost:11434/v1`, models via `/api/tags`), LM Studio (`http://localhost:1234/v1`, models via `/v1/models`) and GPT4All (port 4891, non-streaming, always through `requestUrl`) use `OpenAICompatibleProvider` presets.
 - Claude uses `AnthropicProvider` (prompt caching and refusal fallbacks are deliberately off, see `createClaudeOrGeminiProvider`); Gemini uses `GoogleProvider`. Claude Code is separate (`claudeCodeMessage`, the Agent SDK).
-- The agent (`AgentLoop.run`) uses the same adapters through `runToolLoop`: one loop, with Claude's signed thinking blocks echoed back by the adapter. Still on the SDKs directly: OpenAI image generation, embeddings (`EmbeddingService`) and Whisper. `openai`, `@google/genai` and `@anthropic-ai/sdk` stay in `package.json` for those until they move.
+- The agent (`AgentLoop.run`) uses the same adapters through `runToolLoop`: one loop, with Claude's signed thinking blocks echoed back by the adapter.
+- The non-chat calls (embeddings, Whisper, image generation, the OpenAI key check for Whisper) are plain requests in `services/ProviderApi.ts` through `requestUrl`. The plugin no longer depends on the `openai` or `@google/genai` SDKs; `@anthropic-ai/sdk` stays because the shared Anthropic adapter uses it. Don't add either SDK back: a new provider call goes through an adapter or `ProviderApi`.
 - Add provider behavior (a new model family's parameters, retries, error mapping) in the app's `packages/providers` and re-sync, not in the plugin's copy.
 
 ## Feature Systems — details in `.claude/rules/`

@@ -127,6 +127,15 @@ The Local Chat app's `packages/providers` (OpenAI-compatible, Anthropic, Gemini 
 
 Adapters take an injected `FetchLike`: `createProviderFetch()` (`services/providerTransport.ts`) gives the page's `fetch` on desktop (streams) and `requestUrl` on mobile (no CORS, but the reply arrives at once; the chat shows "Waiting for the full reply" meanwhile). `{ noCors: true }` forces `requestUrl` on desktop too (GPT4All). The Obsidian-free logic is in `services/ProviderFetch.ts` and `services/ChatProviders.ts` and is unit tested. On mobile an aborted request can't be cancelled (`requestUrl` has no abort), so Stop hides the reply but the provider still finishes and bills it.
 
+## Agent permissions
+
+The rules mirror the Local Chat app's `docs/permissions.md` and live in `services/PermissionGate.ts` (pure, unit tested): **hard limits first**, then the chat's **mode**.
+
+- **Hard limits** (`vaultPathViolation`, checked in `AgentLoop.verdictFor` before the mode, so no mode turns them off): vault tool paths (`path`, `folder`, `exclude_folder`) may not be absolute, contain `..`, or be in the vault's config folder (`app.vault.configDir`, never a hard-coded `.obsidian`). A blocked call is not run, not asked about, and the model is told why. `read_local_file` / `list_local_folder` ask for anything outside the vault (`ObsidianToolRegistry.isOutsideVault`, symlinks followed) in every mode but Bypass.
+- **Modes** (`PermissionMode`): `manual` (reads run; changes and commands ask), `accept-edits` (note changes run; commands ask), `plan` (reads only; changes and commands are refused, then "Approve plan" switches back), `bypass` (nothing asks). The mode is **per chat tab** (`ChatContainer.permissionMode`, picker in the input toolbar) and goes back to the starting mode whenever a different conversation is shown (`switchToStore`, `Widget.loadChatFile`), so Bypass never carries over; settings only hold the *starting* mode (`agentSettings.permissionMode` on the modal/widget/FAB, never `bypass`, which needs a warning each time and is not saved). Older saved values are converted by `normalizeMode` in `loadSettings()`. Risk tiers come from the tool registry: `safe` = read, `write` = change notes, `danger` = commands (`obsidian_execute_command`, `run_shell_command`).
+- Unknown local models (tier 2, `ToolSupportTier`) never run edits unasked: Accept edits and Bypass fall back to Manual for them.
+- Not covered: the Claude Code path has its own prompts (`canUseTool`), and there is no Auto-reviewer mode.
+
 ## Known Pitfalls
 
 ### `view.addAction()` survives hot-reloads — always scrub before adding

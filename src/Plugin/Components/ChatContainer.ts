@@ -63,6 +63,9 @@ import {
 } from "Types/obsidian-internals";
 import { AgentLoop, AgentCallbacks } from "services/AgentLoop";
 import { getToolTier, effectivePermissionMode } from "Plugin/ObsidianAgent/ToolSupportTier";
+import { BypassWarningModal } from "Settings/modals";
+import { normalizeMode, PERMISSION_MODES, PERMISSION_MODE_DESCRIPTIONS, PERMISSION_MODE_LABELS } from "services/PermissionGate";
+import type { PermissionMode } from "Types/types";
 import { getClaudeCodeStatus, isClaudeCodeKnownInstalled } from "services/ClaudeAgentSDKInstaller";
 import { models, modelNames, claudeCodeModelArg, claudeDefaultMaxTokens } from "utils/models";
 import { Header } from "./Header";
@@ -218,6 +221,17 @@ export class ChatContainer extends Component {
 	private agentRoutedAssistantThisTurn: string | null = null;
 	/** Token usage reported by the provider for the last generation — null when unavailable. */
 	private lastTokenUsage: { inputTokens: number; outputTokens: number } | null = null;
+
+	// ── Permission mode (per chat) ────────────────────────────────────────
+	/** This chat's permission mode. Null until the user picks one: the starting mode from settings applies. */
+	private permissionMode: PermissionMode | null = null;
+	/** The mode to go back to when a plan is approved. */
+	private modeBeforePlan: PermissionMode | null = null;
+	private permissionButton: ButtonComponent | null = null;
+	/** The last agent reply was written in Plan mode: show "Approve plan" under it. */
+	private planReplyPending = false;
+	/** Sends `text` as if the user typed it and pressed Send (used by "Approve plan"). */
+	private sendMessage: ((text: string) => void) | null = null;
 	/** AbortController for the current generation — non-null while a response is in-flight. */
 	private _abortController: AbortController | null = null;
 
@@ -248,6 +262,8 @@ export class ChatContainer extends Component {
 	 */
 	private switchToStore(store: MessageStore): void {
 		if (store === this.messageStore) return;
+		// A different conversation never inherits the mode (above all Bypass) of the one before it.
+		this.resetPermissionMode();
 		this.messageStore.unsubscribe(this.boundUpdateMessages);
 		this.messageStore = store;
 		this.messageStore.subscribe(this.boundUpdateMessages);
@@ -684,6 +700,7 @@ export class ChatContainer extends Component {
 	}
 
 	async handleGenerateClick(header: Header, sendButton: ButtonComponent) {
+		this.planReplyPending = false;
 		header.disableButtons();
 		this.enterStopMode(sendButton);
 		const {
@@ -1311,6 +1328,10 @@ export class ChatContainer extends Component {
 					);
 					this.lastTokenUsage = null;
 				}
+				if (this.planReplyPending) {
+					this.planReplyPending = false;
+					this.appendPlanApproval(this.loadingDivContainer);
+				}
 				// Clear context and active skill after generation
 				this.currentVaultContext = null;
 				this.pendingContextString = null;
@@ -1510,6 +1531,84 @@ export class ChatContainer extends Component {
 		return { behavior: "deny", message: "Action denied by user." };
 	}
 
+	// ── Permission mode ───────────────────────────────────────────────────
+
+	/** This chat's mode, or the starting mode from settings. Bypass is never a starting mode. */
+	private currentPermissionMode(): PermissionMode {
+		if (this.permissionMode) return this.permissionMode;
+		const settingType = getSettingType(this.viewType);
+		return normalizeMode(this.plugin.settings[settingType].agentSettings?.permissionMode);
+	}
+
+	/** Back to the starting mode: called when a different chat is shown in this view. */
+	resetPermissionMode() {
+		this.permissionMode = null;
+		this.modeBeforePlan = null;
+		this.planReplyPending = false;
+		this.updatePermissionButton();
+	}
+
+	private setPermissionMode(mode: PermissionMode) {
+		const previous = this.currentPermissionMode();
+		if (mode === previous) return;
+		// Remember where to return to when a plan is approved.
+		if (mode === "plan") this.modeBeforePlan = previous;
+		this.permissionMode = mode;
+		this.updatePermissionButton();
+	}
+
+	/** Shows the current mode on the toolbar button; hides it for models that don't use the agent's tools. */
+	updatePermissionButton() {
+		const button = this.permissionButton;
+		if (!button) return;
+		const { modelType } = getViewInfo(this.plugin, this.viewType);
+		const mode = this.currentPermissionMode();
+		button.buttonEl.toggleClass("llm-hidden", !this.supportsAgentMode(modelType));
+		button.buttonEl.toggleClass("is-bypass", mode === "bypass");
+		button.buttonEl.empty();
+		const icon = button.buttonEl.createSpan();
+		setIcon(icon, mode === "bypass" ? "shield-off" : mode === "plan" ? "list-checks" : "shield-check");
+		button.buttonEl.createSpan({ text: PERMISSION_MODE_LABELS[mode] });
+		button.setTooltip(`Permission mode: ${PERMISSION_MODE_LABELS[mode]}. ${PERMISSION_MODE_DESCRIPTIONS[mode]}`);
+	}
+
+	private showPermissionMenu(event: MouseEvent) {
+		const current = this.currentPermissionMode();
+		const menu = new Menu();
+		for (const mode of PERMISSION_MODES) {
+			menu.addItem((item) =>
+				item
+					.setTitle(`${PERMISSION_MODE_LABELS[mode]}: ${PERMISSION_MODE_DESCRIPTIONS[mode]}`)
+					.setChecked(mode === current)
+					.onClick(() => {
+						if (mode === "bypass") {
+							new BypassWarningModal(this.plugin.app, () => this.setPermissionMode("bypass")).open();
+						} else {
+							this.setPermissionMode(mode);
+						}
+					}),
+			);
+		}
+		menu.showAtMouseEvent(event);
+	}
+
+	/** Under a reply written in Plan mode: approving switches back to the previous mode and tells the agent to go ahead. */
+	private appendPlanApproval(container: HTMLElement) {
+		const row = container.createDiv({ cls: "llm-plan-approval" });
+		const approve = new ButtonComponent(row);
+		approve.setButtonText("Approve plan").setCta();
+		row.createSpan({ text: "Switches back to your previous mode and asks the agent to carry it out." });
+		approve.onClick(() => {
+			if (this._abortController) return;
+			const back = this.modeBeforePlan && this.modeBeforePlan !== "plan" ? this.modeBeforePlan : "manual";
+			this.modeBeforePlan = null;
+			this.permissionMode = back;
+			this.updatePermissionButton();
+			row.remove();
+			this.sendMessage?.("The plan is approved. Go ahead and carry it out.");
+		});
+	}
+
 	private showPermissionUI(
 		toolName: string,
 		toolDescription: string,
@@ -1648,15 +1747,14 @@ export class ChatContainer extends Component {
 		modelName: string,
 		allowedTools: string[] = []
 	): Promise<void> {
-		const settingType = getSettingType(this.viewType);
-		const configuredPermissionMode =
-			this.plugin.settings[settingType].agentSettings?.permissionMode ?? "ask";
+		const configuredPermissionMode = this.currentPermissionMode();
 
 		// Tier 2 models (unknown/unreliable local models) must never auto-approve
 		// write tools — downgrade "auto-approve" to "ask" so vault writes always
 		// surface a confirmation dialog.
 		const modelTier = getToolTier(modelType, model);
-		const permissionMode = effectivePermissionMode(configuredPermissionMode, modelTier) as import("Types/types").PermissionMode;
+		const permissionMode = effectivePermissionMode(configuredPermissionMode, modelTier);
+		this.planReplyPending = permissionMode === "plan";
 
 		// Capture the current assistant-message count to use as the turn index.
 		// Tool calls accumulated this turn will be associated with this index.
@@ -3103,6 +3201,13 @@ export class ChatContainer extends Component {
 		const toolbarRight = toolbarSection.createDiv();
 		toolbarRight.addClass("llm-input-toolbar-right");
 
+		// Permission mode for the agent's tools (per chat)
+		this.permissionButton = new ButtonComponent(toolbarRight);
+		this.permissionButton.buttonEl.addClass("llm-permission-button");
+		this.permissionButton.onClick((event) => this.showPermissionMenu(event));
+		modelDropdown.selectEl.addEventListener("change", () => this.updatePermissionButton());
+		this.updatePermissionButton();
+
 		// Add files / file-picker button
 		this.addFilesButton = new ButtonComponent(toolbarRight);
 		const addFilesButton = this.addFilesButton;
@@ -3337,6 +3442,20 @@ export class ChatContainer extends Component {
 			this.prompt = change;
 			updateSendButton(change);
 		});
+
+		this.sendMessage = (text: string) => {
+			// Keep what the user was typing: the message goes out, then the draft comes back.
+			const draft = promptField.getValue();
+			promptField.setValue(text);
+			this.prompt = text;
+			updateSendButton(text);
+			sendButton.buttonEl.click();
+			if (draft) {
+				promptField.setValue(draft);
+				syncMirror(draft);
+				updateSendButton(draft);
+			}
+		};
 
 		// Slash command menu — use a direct input listener so it fires on every
 		// keystroke without going through Obsidian's onChange abstraction layer.
@@ -4119,6 +4238,7 @@ export class ChatContainer extends Component {
 	 */
 	syncModelDropdown() {
 		if (!this.modelDropdown) return;
+		this.updatePermissionButton();
 		const activeAssistantId = this.plugin.settings.assistantSettings?.activeAssistantId;
 		if (this.isObsidianAgent && this.plugin.settings.obsidianAgentSettings?.enabled) {
 			this.modelDropdown.selectEl.value = "agent:obsidian";
@@ -4665,6 +4785,7 @@ export class ChatContainer extends Component {
 
 		this.historyMessages.empty();
 		this.claudeCodeSessionId = null;
+		this.resetPermissionMode();
 		this.pendingToolCalls = [];
 		this.pendingWebSources = [];
 		this.allToolCallsByTurn = new Map();

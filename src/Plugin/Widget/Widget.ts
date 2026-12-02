@@ -94,6 +94,8 @@ export class WidgetView extends ItemView {
 			const { meta, messages, toolCallsByTurn, skillsByTurn, modelsByTurn } = await this.plugin.chatHistory.load(filePath);
 
 			this.chatContainer.resetChat();
+			// A saved chat never opens in the mode (Bypass above all) the tab was in for another one.
+			this.chatContainer.resetPermissionMode();
 			this.chatContainer.setToolCallsByTurn(toolCallsByTurn);
 			this.chatContainer.setSkillsByTurn(skillsByTurn);
 			this.chatContainer.setModelsByTurn(modelsByTurn);

@@ -1,7 +1,7 @@
 import type { SettingDefinitionItem, SettingGroupItem } from "obsidian";
 import type { SettingsContext } from "Settings/bindings";
 import { ShellCommandWarningModal } from "Settings/modals";
-import { PermissionMode } from "Types/types";
+import { normalizeMode, PERMISSION_MODE_DESCRIPTIONS, PERMISSION_MODE_LABELS } from "services/PermissionGate";
 import { ALL_TOOL_DEFINITIONS } from "services/ObsidianToolRegistry";
 
 export function toolsItems(ctx: SettingsContext): SettingDefinitionItem[] {
@@ -67,15 +67,15 @@ export function toolsItems(ctx: SettingsContext): SettingDefinitionItem[] {
 			heading: "Agent Behaviour",
 			items: [
 				{
-					name: "Permission mode",
-					desc: "Controls when the agent asks for your approval before performing actions in your vault.",
+					name: "Starting permission mode",
+					desc: "The mode new chats start in. Each chat can switch mode from the picker above the message box. Bypass, which never asks, can only be turned on there, per chat, and lasts until you close the chat.",
 					control: {
 						type: "dropdown",
 						key: bindings.bind<string>(
 							"tools.permissionMode",
-							() => settings.modalSettings.agentSettings?.permissionMode ?? "ask",
+							() => settings.modalSettings.agentSettings?.permissionMode ?? "manual",
 							async (value) => {
-								const mode = value as PermissionMode;
+								const mode = normalizeMode(value);
 								settings.modalSettings.agentSettings = { permissionMode: mode };
 								settings.widgetSettings.agentSettings = { permissionMode: mode };
 								settings.fabSettings.agentSettings = { permissionMode: mode };
@@ -83,10 +83,9 @@ export function toolsItems(ctx: SettingsContext): SettingDefinitionItem[] {
 							},
 						),
 						options: {
-							"ask": "Ask — approve writes, auto-allow reads",
-							"auto-approve": "Auto-approve all (no prompts)",
-							"ask-everything": "Ask for everything",
-							"read-only": "Read-only (deny any writes)",
+							manual: `${PERMISSION_MODE_LABELS.manual}: ${PERMISSION_MODE_DESCRIPTIONS.manual}`,
+							"accept-edits": `${PERMISSION_MODE_LABELS["accept-edits"]}: ${PERMISSION_MODE_DESCRIPTIONS["accept-edits"]}`,
+							plan: `${PERMISSION_MODE_LABELS.plan}: ${PERMISSION_MODE_DESCRIPTIONS.plan}`,
 						},
 					},
 				},

@@ -37,7 +37,7 @@ const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null;
 const num = (v: unknown): number | undefined => (typeof v === "number" && v > 0 ? v : undefined);
 
 const OPENAI_CHAT = /^(gpt-|chatgpt-|o\d)/;
-const OPENAI_SKIP = /(embed|tts|whisper|audio|realtime|transcribe|image|moderation|dall-e|instruct|search|computer-use|codex|deep-research)/;
+const OPENAI_SKIP = /(embed|tts|whisper|audio|realtime|transcribe|image|moderation|dall-e|instruct|search|computer-use|codex|deep-research|-pro)/; // "-pro" models (o3-pro, gpt-5-pro) are served by the Responses API only
 /** Dated snapshots ("gpt-4o-2024-08-06", "gpt-4-0613") clutter the list; the undated alias stands for them. */
 const SNAPSHOT = /-(\d{4}-\d{2}-\d{2}|\d{4})$/;
 const GEMINI_SKIP = /(embed|aqa|imagen|veo|tts|image|live|native-audio|robotics|computer-use)/;
@@ -130,9 +130,23 @@ function errorMessage(res: HttpResponse): string {
 	return `${res.status}${message ? `: ${message}` : ""}`;
 }
 
+/** Used when a provider's list doesn't give a limit: below what its current models allow, so nothing is cut off wrongly. */
+const FALLBACK_LIMITS: Record<DiscoverableProvider, { contextWindow: number; maxOutputTokens?: number }> = {
+	[claude]: { contextWindow: 200_000, maxOutputTokens: 64_000 },
+	[openAI]: { contextWindow: 128_000 },
+	[gemini]: { contextWindow: 1_000_000 },
+	[mistral]: { contextWindow: 128_000 },
+};
+
 /** The catalog entry for a model the built-in catalog doesn't have. */
 function entryFor(provider: DiscoverableProvider, found: DiscoveredModel): Model {
-	const limits = { contextWindow: found.contextWindow, maxOutputTokens: found.maxOutputTokens };
+	// Some providers don't say what a model can take (OpenAI never does). Without a number the chat
+	// falls back to 8K of context and 4K of output, which would cripple a large model.
+	const fallback = FALLBACK_LIMITS[provider];
+	const limits = {
+		contextWindow: found.contextWindow ?? fallback.contextWindow,
+		maxOutputTokens: found.maxOutputTokens ?? fallback.maxOutputTokens,
+	};
 	switch (provider) {
 		case claude:
 			return { model: found.id, type: claude, endpoint: messages, url: "/v1/messages", ...limits };
@@ -177,5 +191,25 @@ export function removeDiscoveredModels(
 	}
 	for (const [id, display] of Object.entries(names)) {
 		if (display.startsWith(prefix)) delete names[id];
+	}
+}
+
+/**
+ * Puts the discovered models of every provider into `catalog`/`names`: first clears what an earlier call
+ * added, then adds the models the built-in catalog doesn't have. The built-in entry wins for an id it knows.
+ */
+export function registerDiscovered(
+	discovered: Partial<Record<DiscoverableProvider, DiscoveredModel[]>> | undefined,
+	catalog: Record<string, Model>,
+	names: Record<string, string>,
+): void {
+	for (const provider of DISCOVERABLE_PROVIDERS) removeDiscoveredModels(provider, catalog, names);
+	const known = new Set(Object.values(catalog).map((m) => m.model));
+	for (const provider of DISCOVERABLE_PROVIDERS) {
+		const list = discovered?.[provider];
+		if (!list?.length) continue;
+		const built = buildDiscoveredModels(provider, list, known);
+		Object.assign(catalog, built.models);
+		Object.assign(names, built.names);
 	}
 }

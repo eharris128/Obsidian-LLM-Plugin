@@ -48,19 +48,11 @@ import { CHAT_DETAILS_VIEW_TYPE, ChatDetailsView } from "Plugin/ChatDetailsView/
 import SettingsView from "Settings/SettingsView";
 import { migratePlaintextSecrets, resolveSecrets, storeCredential, withoutSecretValues, type CredentialField, type LinearWorkspace } from "services/Secrets";
 import { getApiKeyValidity } from "utils/utils";
-import { DISCOVERABLE_PROVIDERS, buildDiscoveredModels, fetchProviderModels, removeDiscoveredModels, type DiscoverableProvider, type DiscoveredModel } from "services/ModelDiscovery";
-import { models, modelNames, buildOllamaModels, buildLMStudioModels, openAIModelIds, claudeModelIds, isClaudeCodeModel } from "utils/models";
+import { DISCOVERABLE_PROVIDERS, fetchProviderModels, registerDiscovered, type DiscoverableProvider, type DiscoveredModel } from "services/ModelDiscovery";
+import { models, modelNames, buildOllamaModels, buildLMStudioModels, isClaudeCodeModel } from "utils/models";
 import {
 	messages as messagesEndpoint,
 	claudeSonnet55Model,
-	gemini2FlashStableModel,
-	gemini2FlashLiteModel,
-	gemini25ProModel,
-	gemini25FlashModel,
-	gemini25FlashLiteModel,
-	gemini3ProPreviewModel,
-	geminiFlashLatestModel,
-	geminiFlashLiteLatestModel,
 	openAI,
 	claude,
 	gemini,
@@ -115,6 +107,8 @@ export interface LLMPluginSettings {
 	discoveredModels: Partial<Record<DiscoverableProvider, DiscoveredModel[]>>;
 	/** When `discoveredModels` was last refreshed (ms since the epoch), per provider. */
 	discoveredModelsFetchedAt: Partial<Record<DiscoverableProvider, number>>;
+	/** When a refresh was last tried (success or not), so a failing one isn't repeated on every start. */
+	discoveredModelsTriedAt: Partial<Record<DiscoverableProvider, number>>;
 	lmStudioHost: string;
 	lmStudioModels: string[];
 	emptyChatAvatar: string;
@@ -237,6 +231,7 @@ export const DEFAULT_SETTINGS: LLMPluginSettings = {
 	ollamaContextWindows: {},
 	discoveredModels: {},
 	discoveredModelsFetchedAt: {},
+	discoveredModelsTriedAt: {},
 	lmStudioHost: "http://localhost:1234",
 	lmStudioModels: [],
 	emptyChatAvatar: "llm-gal",
@@ -345,6 +340,11 @@ function mergeSettingsWithDefaults(
 		(result as unknown as Record<string, unknown>)[key] = merged;
 	}
 	return result;
+}
+
+/** The provider (`type`) of a model id in the catalog, or undefined if it isn't listed. */
+function providerOfModel(id: string): string | undefined {
+	return Object.values(models).find((m) => m.model === id)?.type;
 }
 
 export default class LLMPlugin extends Plugin {
@@ -1246,15 +1246,7 @@ export default class LLMPlugin extends Plugin {
 
 	/** Adds the models the providers listed earlier to the catalog (the ones it doesn't already have). */
 	private registerDiscoveredModels() {
-		for (const provider of DISCOVERABLE_PROVIDERS) removeDiscoveredModels(provider, models, modelNames);
-		const known = new Set(Object.values(models).map((m) => m.model));
-		for (const provider of DISCOVERABLE_PROVIDERS) {
-			const list = this.settings.discoveredModels?.[provider];
-			if (!list?.length) continue;
-			const built = buildDiscoveredModels(provider, list, known);
-			Object.assign(models, built.models);
-			Object.assign(modelNames, built.names);
-		}
+		registerDiscovered(this.settings.discoveredModels, models, modelNames);
 	}
 
 	/** The API key held for a provider, trimmed ("" if none). */
@@ -1271,6 +1263,7 @@ export default class LLMPlugin extends Plugin {
 	async refreshDiscoveredModels(provider: DiscoverableProvider): Promise<number> {
 		const key = this.keyFor(provider);
 		if (!key) throw new Error("No API key configured.");
+		this.settings.discoveredModelsTriedAt = { ...this.settings.discoveredModelsTriedAt, [provider]: Date.now() };
 		const found = await fetchProviderModels(provider, key, async (url, headers) => {
 			const res = await requestUrl({ url, headers, throw: false });
 			let json: unknown = null;
@@ -1292,11 +1285,13 @@ export default class LLMPlugin extends Plugin {
 
 	/** In the background after start-up: refresh each provider that has a key and wasn't refreshed in a day. */
 	private refreshStaleDiscoveredModels() {
-		const dayMs = 24 * 60 * 60 * 1000;
+		const hourMs = 60 * 60 * 1000;
+		const dayMs = 24 * hourMs;
 		for (const provider of DISCOVERABLE_PROVIDERS) {
 			if (!this.keyFor(provider)) continue;
-			const last = this.settings.discoveredModelsFetchedAt?.[provider] ?? 0;
-			if (Date.now() - last < dayMs) continue;
+			const fetched = this.settings.discoveredModelsFetchedAt?.[provider] ?? 0;
+			const tried = this.settings.discoveredModelsTriedAt?.[provider] ?? 0;
+			if (Date.now() - fetched < dayMs || Date.now() - tried < hourMs) continue;
 			this.refreshDiscoveredModels(provider).catch((e) => logger.warn(`Couldn't list ${provider} models:`, getErrorMessage(e)));
 		}
 	}
@@ -1542,7 +1537,20 @@ export default class LLMPlugin extends Plugin {
 	refreshSecrets(): void {
 		const heldByServices = () => `${this.settings.openAIAPIKey}\u0000${this.settings.geminiAPIKey}`;
 		const before = heldByServices();
+		const keysBefore = DISCOVERABLE_PROVIDERS.map((p) => this.keyFor(p));
 		resolveSecrets(this.settings, this.app.secretStorage);
+		// A different key may see different models: list them again.
+		DISCOVERABLE_PROVIDERS.forEach((provider, i) => {
+			const key = this.keyFor(provider);
+			if (key === keysBefore[i]) return;
+			if (!key) {
+				this.settings.discoveredModels = { ...this.settings.discoveredModels, [provider]: [] };
+				this.registerDiscoveredModels();
+				this.syncAllModelDropdowns();
+				return;
+			}
+			this.refreshDiscoveredModels(provider).catch((e) => logger.warn(`Couldn't list ${provider} models:`, getErrorMessage(e)));
+		});
 		if (heldByServices() === before) return;
 		if (this.settings.ragSettings?.enabled) this.initVaultIndexer();
 		if (this.settings.whisperSettings?.enabled) this.initWhisperService();
@@ -1594,16 +1602,11 @@ export default class LLMPlugin extends Plugin {
 			const model = settings.model;
 			if (isClaudeCodeModel(model)) {
 				// Claude Code uses OAuth token, not an API key — skip API validation
-			} else if (claudeModelIds.has(model)) {
-				activeClaudeModel = true;
-			} else if ([
-				gemini2FlashStableModel, gemini2FlashLiteModel, gemini25ProModel,
-				gemini25FlashModel, gemini25FlashLiteModel, gemini3ProPreviewModel,
-				geminiFlashLatestModel, geminiFlashLiteLatestModel,
-			].includes(model)) {
-				activeGeminiModel = true;
-			} else if (openAIModelIds.has(model)) {
-				activeOpenAIModel = true;
+			} else {
+				const type = providerOfModel(model);
+				if (type === claude) activeClaudeModel = true;
+				else if (type === gemini) activeGeminiModel = true;
+				else if (type === openAI) activeOpenAIModel = true;
 			}
 		});
 
@@ -1642,36 +1645,15 @@ export default class LLMPlugin extends Plugin {
 	}
 
 	async checkForAPIKeyBasedModel() {
-		const isGeminiModel = (model: string) => [
-			gemini2FlashStableModel,
-			gemini2FlashLiteModel,
-			gemini25ProModel,
-			gemini25FlashModel,
-			gemini25FlashLiteModel,
-			gemini3ProPreviewModel,
-			geminiFlashLatestModel,
-			geminiFlashLiteLatestModel
-		].includes(model);
+		// By the catalog entry, so models the providers listed (not only the built-in ones) are covered.
+		const requiresKey = (model: string) => {
+			const type = providerOfModel(model);
+			return isClaudeCodeModel(model) || type === openAI || type === claude || type === gemini;
+		};
 
-		const isClaudeModel = (model: string) => claudeModelIds.has(model);
-
-		const fabModelRequiresKey =
-			openAIModelIds.has(this.settings.fabSettings.model) ||
-			isClaudeModel(this.settings.fabSettings.model) ||
-			isClaudeCodeModel(this.settings.fabSettings.model) ||
-			isGeminiModel(this.settings.fabSettings.model);
-
-		const widgetModelRequresKey =
-			openAIModelIds.has(this.settings.widgetSettings.model) ||
-			isClaudeModel(this.settings.widgetSettings.model) ||
-			isClaudeCodeModel(this.settings.widgetSettings.model) ||
-			isGeminiModel(this.settings.widgetSettings.model);
-
-		const modalModelRequresKey =
-			openAIModelIds.has(this.settings.modalSettings.model) ||
-			isClaudeModel(this.settings.modalSettings.model) ||
-			isClaudeCodeModel(this.settings.modalSettings.model) ||
-			isGeminiModel(this.settings.modalSettings.model);
+		const fabModelRequiresKey = requiresKey(this.settings.fabSettings.model);
+		const widgetModelRequresKey = requiresKey(this.settings.widgetSettings.model);
+		const modalModelRequresKey = requiresKey(this.settings.modalSettings.model);
 
 		const activeModelRequiresKey =
 			fabModelRequiresKey ||

@@ -4,6 +4,7 @@ import {
 	buildDiscoveredModels,
 	fetchProviderModels,
 	parseModelList,
+	registerDiscovered,
 	removeDiscoveredModels,
 	type HttpGet,
 } from "../../src/services/ModelDiscovery";
@@ -103,4 +104,44 @@ test("OpenAI reasoning models are told apart from the rest", async () => {
 	const { isOpenAIReasoningModel } = await import("../../src/utils/models");
 	for (const id of ["o3", "o4-mini", "gpt-5", "gpt-5.1", "gpt-5-mini", "gpt-10"]) assert.equal(isOpenAIReasoningModel(id), true, id);
 	for (const id of ["gpt-4o", "gpt-4.1", "gpt-4o-mini", "gpt-3.5-turbo", "gpt-5-chat-latest", "chatgpt-4o-latest"]) assert.equal(isOpenAIReasoningModel(id), false, id);
+});
+
+test("OpenAI: Responses-only -pro models are not listed", () => {
+	const body = { data: ["gpt-5", "gpt-5-pro", "o3-pro", "o1-pro", "o3"].map((id) => ({ id })) };
+	assert.deepEqual(parseModelList("openAI", body).map((m) => m.id), ["gpt-5", "o3"]);
+});
+
+test("build: a missing limit gets the provider's fallback; a given one is kept", () => {
+	const gpt = buildDiscoveredModels("openAI", [{ id: "gpt-9" }], new Set()).models["OpenAI: gpt-9"];
+	assert.equal(gpt.contextWindow, 128_000);
+	const cl = buildDiscoveredModels("claude", [{ id: "claude-x" }, { id: "claude-y", contextWindow: 5, maxOutputTokens: 6 }], new Set()).models;
+	assert.deepEqual([cl["Claude: claude-x"].contextWindow, cl["Claude: claude-x"].maxOutputTokens], [200_000, 64_000]);
+	assert.deepEqual([cl["Claude: claude-y"].contextWindow, cl["Claude: claude-y"].maxOutputTokens], [5, 6]);
+});
+
+test("register: replaces earlier discovered entries, built-in ids win, other providers untouched", () => {
+	const catalog: Record<string, Model> = {
+		"GPT-4o": { model: "gpt-4o", type: "openAI", endpoint: "chat", url: "/chat/completions" },
+		"Ollama: llama": { model: "llama", type: "ollama", endpoint: "chat", url: "/v1/chat/completions" },
+	};
+	const names: Record<string, string> = { "gpt-4o": "GPT-4o", llama: "Ollama: llama" };
+	registerDiscovered({ openAI: [{ id: "gpt-4o" }, { id: "gpt-8" }, { id: "gpt-9" }] }, catalog, names);
+	assert.deepEqual(Object.keys(catalog).sort(), ["GPT-4o", "OpenAI: gpt-8", "OpenAI: gpt-9", "Ollama: llama"].sort());
+	// a later refresh drops gpt-8, and doesn't duplicate gpt-9
+	registerDiscovered({ openAI: [{ id: "gpt-9" }] }, catalog, names);
+	assert.deepEqual(Object.keys(catalog).sort(), ["GPT-4o", "OpenAI: gpt-9", "Ollama: llama"].sort());
+	assert.equal(names["gpt-8"], undefined);
+	// nothing discovered: only the built-ins remain
+	registerDiscovered(undefined, catalog, names);
+	assert.deepEqual(Object.keys(catalog).sort(), ["GPT-4o", "Ollama: llama"]);
+});
+
+test("chat request fields: reasoning models get max_completion_tokens and no temperature", async () => {
+	const { chatSamplingParams } = await import("../../src/utils/models");
+	assert.deepEqual(chatSamplingParams("gpt-5.1", 1000, 0.7), { max_completion_tokens: 1000 });
+	assert.deepEqual(chatSamplingParams("o3", undefined, 0.7), {});
+	assert.deepEqual(chatSamplingParams("gpt-4o", 1000, 0.7), { max_tokens: 1000, temperature: 0.7 });
+	assert.deepEqual(chatSamplingParams("gpt-4o", undefined, undefined), {});
+	// a local model that happens to have an o-series-looking id is not OpenAI's
+	assert.deepEqual(chatSamplingParams("mistral-large-latest", 10, 0.1), { max_tokens: 10, temperature: 0.1 });
 });

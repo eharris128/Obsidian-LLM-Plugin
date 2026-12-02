@@ -19,7 +19,7 @@ import {
 // desktop-gated dynamic import() inside claudeCodeMessage().
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import { ensureClaudeCodeExecutable } from "services/ClaudeAgentSDKInstaller";
-import { models, modelNames, isOpenAIReasoningModel } from "utils/models";
+import { models, modelNames, chatSamplingParams } from "utils/models";
 import {
 	ChatParams,
 	ImageParams,
@@ -439,13 +439,11 @@ export async function openAIMessage(
 
 	if (endpointType === chat) {
 		const { model, messages, tokens, temperature } = params as ChatParams;
-		const reasoning = isOpenAIReasoningModel(model);
 		const stream = await openai.chat.completions.create(
 			{
 				model,
 				messages,
-				...(tokens ? (reasoning ? { max_completion_tokens: tokens } : { max_tokens: tokens }) : {}),
-				...(reasoning ? {} : { temperature }),
+				...chatSamplingParams(model, tokens, temperature),
 				stream: true,
 				stream_options: { include_usage: true },
 			},

@@ -14,6 +14,7 @@ import type LLMPlugin from "main";
 import { getErrorMessage } from "utils/errorUtils";
 import { encodeMultipartFormData } from "services/Multipart";
 import { openAIListModels, openAITranscribe } from "services/ProviderApi";
+import { createApiRequest } from "services/providerTransport";
 
 // ── Shared result type ──────────────────────────────────────────────────────
 
@@ -129,7 +130,8 @@ export class WhisperService {
 	): Promise<TranscriptResult> {
 		const { language } = this.plugin.settings.whisperSettings;
 		// verbose_json gives us segments and language info.
-		const raw = await openAITranscribe(requestUrl, {
+		// Long recordings take a while to upload and transcribe: ten minutes before giving up.
+		const raw = await openAITranscribe(createApiRequest({ timeoutMs: 10 * 60_000 }), {
 			apiKey: this.plugin.settings.openAIAPIKey,
 			blob: audioBlob,
 			filename,
@@ -155,7 +157,7 @@ export class WhisperService {
 			return { ok: false, error: "No OpenAI API key configured." };
 		}
 		// Lightweight check — just validate the key by listing models.
-		await openAIListModels(requestUrl, key);
+		await openAIListModels(createApiRequest({ timeoutMs: 30_000 }), key);
 		return { ok: true, model: "whisper-1 (OpenAI)" };
 	}
 

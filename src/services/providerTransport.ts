@@ -1,5 +1,6 @@
 import { Platform, requestUrl } from "obsidian";
 import type { FetchLike } from "vendor/providers";
+import { withRetries, type ApiRequest, type RetryOptions } from "services/ProviderApi";
 import { chooseTransport, requestUrlFetch, windowFetchLike } from "services/ProviderFetch";
 
 /**
@@ -14,4 +15,9 @@ export function createProviderFetch(options: { noCors?: boolean } = {}): FetchLi
 		return windowFetchLike((url, init) => window.fetch(url, init));
 	}
 	return requestUrlFetch((request) => requestUrl(request));
+}
+
+/** `requestUrl` for the non-chat provider calls (embeddings, Whisper, images), with retries and a timeout. */
+export function createApiRequest(options: RetryOptions = {}): ApiRequest {
+	return withRetries((request) => requestUrl(request), options);
 }

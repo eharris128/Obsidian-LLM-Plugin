@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+
+// The module uses window timers (Obsidian popout windows); give it Node's in the tests.
+(globalThis as unknown as { window: object }).window ??= { setTimeout, clearTimeout };
 import { encodeMultipartFormData } from "../../src/services/Multipart";
 import {
 	ApiError,
 	embedGemini,
 	embedOpenAIStyle,
+	imageOptions,
+	isModelNotFound,
+	retryDelayMs,
+	withRetries,
 	openAIGenerateImages,
 	openAIListModels,
 	openAITranscribe,
@@ -91,5 +98,85 @@ test("images: request body, URLs and base64 images both come back", async () => 
 	const urls = await openAIGenerateImages(f.request, { apiKey: "sk", model: "dall-e-3", prompt: "a cat", size: "1024x1024", quality: "auto", n: 2 });
 	assert.deepEqual(urls, ["https://img/1.png", "data:image/png;base64,QUJD"]);
 	assert.equal(f.seen[0].url, "https://api.openai.com/v1/images/generations");
-	assert.deepEqual(JSON.parse(String(f.seen[0].body)), { model: "dall-e-3", prompt: "a cat", size: "1024x1024", quality: "auto", n: 2, response_format: "url" });
+	assert.deepEqual(JSON.parse(String(f.seen[0].body)), { model: "dall-e-3", prompt: "a cat", size: "1024x1024", n: 2, response_format: "url", quality: "standard" });
+});
+
+const instant = async () => {};
+
+/** A request that answers with the given statuses in turn (then 200), recording how often it was called. */
+function sequence(statuses: Array<number | Error>, headers: Record<string, string> = {}) {
+	let calls = 0;
+	const request: ApiRequest = async () => {
+		const next = statuses[calls++] ?? 200;
+		if (next instanceof Error) throw next;
+		return { status: next, text: next === 200 ? '{"ok":true}' : '{"error":{"message":"busy"}}', headers };
+	};
+	return { request, calls: () => calls };
+}
+
+test("a rate limit, server error or dropped connection is retried, then succeeds", async () => {
+	for (const first of [429, 503, new Error("net::ERR_CONNECTION_RESET")]) {
+		const s = sequence([first, first]);
+		const response = await withRetries(s.request, { sleep: instant })({ url: "u", method: "GET", throw: false });
+		assert.equal(response.status, 200);
+		assert.equal(s.calls(), 3);
+	}
+});
+
+test("after the retries the last reply is returned, and a client error is not retried", async () => {
+	const busy = sequence([503, 503, 503, 503]);
+	assert.equal((await withRetries(busy.request, { sleep: instant })({ url: "u", method: "GET", throw: false })).status, 503);
+	assert.equal(busy.calls(), 3);
+	const refused = sequence([401]);
+	assert.equal((await withRetries(refused.request, { sleep: instant })({ url: "u", method: "GET", throw: false })).status, 401);
+	assert.equal(refused.calls(), 1);
+	const down = sequence([new Error("offline"), new Error("offline"), new Error("offline")]);
+	await assert.rejects(withRetries(down.request, { sleep: instant })({ url: "u", method: "GET", throw: false }), /offline/);
+	assert.equal(down.calls(), 3);
+});
+
+test("the wait honours Retry-After and is capped", async () => {
+	assert.equal(retryDelayMs(0, "2"), 2000);
+	assert.equal(retryDelayMs(0, "999"), 10_000);
+	assert.equal(retryDelayMs(0), 500);
+	assert.equal(retryDelayMs(3), 4000);
+	assert.equal(retryDelayMs(1, "soon"), 1000);
+	const waits: number[] = [];
+	const s = sequence([429], { "retry-after": "3" });
+	await withRetries(s.request, { sleep: async (ms) => void waits.push(ms) })({ url: "u", method: "GET", throw: false });
+	assert.deepEqual(waits, [3000]);
+});
+
+test("a server that never answers times out, with a clear message and no retry", async () => {
+	let calls = 0;
+	const stuck: ApiRequest = () => (calls++, new Promise(() => {}));
+	await assert.rejects(
+		withRetries(stuck, { timeoutMs: 40, sleep: instant })({ url: "u", method: "GET", throw: false }),
+		(e: unknown) => e instanceof ApiError && /didn't answer within/.test(e.message),
+	);
+	assert.equal(calls, 1);
+});
+
+test("an Ollama missing model is recognised by status or by message", () => {
+	assert.equal(isModelNotFound(new ApiError("404 anything", 404)), true);
+	assert.equal(isModelNotFound(new ApiError("400 model 'x' not found, try pulling it", 400)), true);
+	assert.equal(isModelNotFound(new ApiError("500 boom", 500)), false);
+	assert.equal(isModelNotFound(new Error("Failed to fetch")), false);
+});
+
+test("an error reply that isn't JSON is not copied into the message", async () => {
+	await assert.rejects(embedOpenAIStyle(fake(502, "<html><body>Hotel Wi-Fi login</body></html>").request, { baseUrl: "http://h/v1", model: "m", input: "x" }), (e: unknown) => (e as ApiError).message === "502 request failed");
+});
+
+test("image options per model: gpt-image gets no response_format, dall-e-3 gets standard/hd", async () => {
+	assert.deepEqual(imageOptions("gpt-image-1", "high", "url"), { quality: "high" });
+	assert.deepEqual(imageOptions("gpt-image-1", "weird"), { quality: "auto" });
+	assert.deepEqual(imageOptions("dall-e-3", "high"), { response_format: "url", quality: "hd" });
+	assert.deepEqual(imageOptions("dall-e-3", "auto", "b64_json"), { response_format: "b64_json", quality: "standard" });
+	assert.deepEqual(imageOptions("dall-e-2", "high"), { response_format: "url" });
+	const f = fake(200, { data: [{ b64_json: "QUJD" }] });
+	await openAIGenerateImages(f.request, { apiKey: "sk", model: "gpt-image-1", prompt: "p", size: "1024x1024", quality: "auto", n: 1, responseFormat: "url" });
+	const body = JSON.parse(String(f.seen[0].body)) as Record<string, unknown>;
+	assert.equal("response_format" in body, false);
+	assert.equal(body.quality, "auto");
 });

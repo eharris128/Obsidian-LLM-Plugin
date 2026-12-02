@@ -17,7 +17,7 @@ import { ensureClaudeCodeExecutable } from "services/ClaudeAgentSDKInstaller";
 import { models, modelNames } from "utils/models";
 import { createProvider } from "services/ChatProviders";
 import { openAIGenerateImages } from "services/ProviderApi";
-import { createProviderFetch } from "services/providerTransport";
+import { createApiRequest, createProviderFetch } from "services/providerTransport";
 import {
 	ImageParams,
 	ProviderKeyPair,
@@ -241,13 +241,13 @@ export async function openAIMessage(
 ): Promise<string[] | undefined> {
 	if (endpointType !== images) return undefined;
 	const { prompt, model, quality, size, numberOfImages, response_format } = params;
-	const validQualities: string[] = ["low", "medium", "high", "auto"];
-	return openAIGenerateImages(requestUrl, {
+	// Image generation can take a minute or two: five minutes before giving up.
+	return openAIGenerateImages(createApiRequest({ timeoutMs: 5 * 60_000 }), {
 		apiKey: OpenAI_API_Key,
 		model,
 		prompt,
 		size,
-		quality: validQualities.includes(quality ?? "") ? (quality as string) : "auto",
+		quality: quality ?? "auto",
 		n: numberOfImages,
 		responseFormat: response_format,
 	});

@@ -1,7 +1,7 @@
 import { logger } from "../utils/logger";
-import { getErrorMessage } from "../utils/errorUtils";
 import { Platform, requestUrl } from "obsidian";
-import { embedGemini, embedOpenAIStyle } from "services/ProviderApi";
+import { embedGemini, embedOpenAIStyle, isModelNotFound } from "services/ProviderApi";
+import { createApiRequest } from "services/providerTransport";
 
 export type EmbeddingProvider = "onnx" | "openai" | "gemini" | "ollama" | "lmStudio";
 
@@ -278,6 +278,9 @@ let _tokenizer:   WordPieceTokenizer | null = null;
 let _loadPromise: Promise<void> | null = null;
 
 export class EmbeddingService {
+	/** Provider requests: `requestUrl` with retries (indexing sends many in a row) and a timeout. */
+	private readonly api = createApiRequest();
+
 	constructor(private config: EmbeddingConfig) {}
 
 	// ── Static lifecycle ──────────────────────────────────────────────────────
@@ -447,7 +450,7 @@ export class EmbeddingService {
 	private async embedBatchOpenAI(texts: string[], model: string): Promise<number[][]> {
 		const key = this.config.openAIKey;
 		if (!key) throw new Error("[RAG] OpenAI API key not set");
-		return embedOpenAIStyle(requestUrl, { baseUrl: "https://api.openai.com/v1", apiKey: key, model, input: texts });
+		return embedOpenAIStyle(this.api, { baseUrl: "https://api.openai.com/v1", apiKey: key, model, input: texts });
 	}
 
 	// ── Gemini ───────────────────────────────────────────────────────────────
@@ -456,7 +459,7 @@ export class EmbeddingService {
 		const key = this.config.geminiKey;
 		if (!key) throw new Error("[RAG] Gemini API key not set");
 		const results: number[][] = [];
-		for (const text of texts) results.push(await embedGemini(requestUrl, { apiKey: key, model, text }));
+		for (const text of texts) results.push(await embedGemini(this.api, { apiKey: key, model, text }));
 		return results;
 	}
 
@@ -465,12 +468,9 @@ export class EmbeddingService {
 	private async embedBatchOllama(texts: string[], model: string): Promise<number[][]> {
 		const host = this.config.ollamaHost ?? "http://localhost:11434";
 		try {
-			return await embedOpenAIStyle(requestUrl, { baseUrl: `${host}/v1`, model, input: texts });
+			return await embedOpenAIStyle(this.api, { baseUrl: `${host}/v1`, model, input: texts });
 		} catch (e) {
-			const msg = getErrorMessage(e);
-			if (msg.includes("404") || (msg.toLowerCase().includes("model") && msg.toLowerCase().includes("not found"))) {
-				throw new OllamaModelNotFoundError(model, host);
-			}
+			if (isModelNotFound(e)) throw new OllamaModelNotFoundError(model, host);
 			throw e;
 		}
 	}
@@ -481,7 +481,7 @@ export class EmbeddingService {
 		const host = this.config.lmStudioHost ?? "http://localhost:1234";
 		const results: number[][] = [];
 		for (const text of texts) {
-			const [embedding] = await embedOpenAIStyle(requestUrl, { baseUrl: `${host}/v1`, model, input: text, float: true });
+			const [embedding] = await embedOpenAIStyle(this.api, { baseUrl: `${host}/v1`, model, input: text, float: true });
 			results.push(embedding);
 		}
 		return results;

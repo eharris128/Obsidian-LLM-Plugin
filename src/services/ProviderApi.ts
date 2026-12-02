@@ -15,7 +15,7 @@ export type ApiRequest = (request: {
 	body?: string | ArrayBuffer;
 	contentType?: string;
 	throw: false;
-}) => Promise<{ status: number; text: string }>;
+}) => Promise<{ status: number; text: string; headers?: Record<string, string> }>;
 
 /** A request the provider refused. `status` is the HTTP status, so the plugin's notices can react to it (401, 429, …). */
 export class ApiError extends Error {
@@ -36,11 +36,78 @@ function parse(text: string): unknown {
 	}
 }
 
+/**
+ * Only the provider's own JSON error message is shown. A reply that isn't JSON (a proxy's or a Wi-Fi
+ * login page's HTML) is not copied into the notice.
+ */
 function errorMessage(status: number, text: string): string {
 	const json = parse(text) as { error?: { message?: string } | string; message?: string } | undefined;
-	const detail =
-		typeof json?.error === "string" ? json.error : (json?.error?.message ?? json?.message ?? text.slice(0, 200));
+	const detail = typeof json?.error === "string" ? json.error : (json?.error?.message ?? json?.message);
 	return `${status} ${detail || "request failed"}`.trim();
+}
+
+/** Whether a failed call says the model isn't there (a 404, or the provider's "model … not found"). */
+export function isModelNotFound(error: unknown): boolean {
+	if (error instanceof ApiError && error.status === 404) return true;
+	const message = error instanceof Error ? error.message.toLowerCase() : "";
+	return message.includes("model") && message.includes("not found");
+}
+
+// ── Retries and timeouts ──────────────────────────────────────────────────
+
+/** Statuses worth trying again: rate limit, a server error, overload (529). */
+const RETRYABLE_STATUS = (status: number) => status === 408 || status === 409 || status === 429 || status >= 500;
+
+export interface RetryOptions {
+	/** How many times to try again after the first attempt. Default 2. */
+	retries?: number;
+	/** Give up on one attempt after this long (a timeout isn't retried). Default 2 minutes. */
+	timeoutMs?: number;
+	/** Waits between attempts; replaced in tests. */
+	sleep?: (ms: number) => Promise<void>;
+}
+
+const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+
+/** How long to wait before retry number `attempt` (0 for the first): Retry-After if given, else 0.5s, 1s, 2s…, at most 10s. */
+export function retryDelayMs(attempt: number, retryAfterHeader?: string): number {
+	const seconds = Number(retryAfterHeader);
+	if (retryAfterHeader && Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds * 1000, 10_000);
+	return Math.min(500 * 2 ** attempt, 10_000);
+}
+
+/**
+ * `request` with what the provider SDKs used to do for these calls: two retries (with backoff) on a rate
+ * limit, a server error or a dropped connection, and a timeout so a server that never answers doesn't hang
+ * indexing or voice input for good. A reply the server gave (even an error) is returned as is, once the
+ * retries are used up, for `send` to turn into an ApiError.
+ */
+export function withRetries(request: ApiRequest, options: RetryOptions = {}): ApiRequest {
+	const retries = options.retries ?? 2;
+	const timeoutMs = options.timeoutMs ?? 120_000;
+	const sleep = options.sleep ?? wait;
+	return async (args) => {
+		for (let attempt = 0; ; attempt++) {
+			let timer: number | undefined;
+			const timedOut = new Promise<never>((_, reject) => {
+				timer = window.setTimeout(
+					() => reject(new ApiError(`0 the server didn't answer within ${Math.round(timeoutMs / 1000)} seconds`, 0)),
+					timeoutMs,
+				);
+			});
+			try {
+				const response = await Promise.race([request(args), timedOut]);
+				if (!RETRYABLE_STATUS(response.status) || attempt >= retries) return response;
+				await sleep(retryDelayMs(attempt, response.headers?.["retry-after"] ?? response.headers?.["Retry-After"]));
+			} catch (e) {
+				// A timeout, or a connection that failed outright (requestUrl throws for those).
+				if ((e instanceof ApiError && e.status === 0) || attempt >= retries) throw e;
+				await sleep(retryDelayMs(attempt));
+			} finally {
+				if (timer !== undefined) window.clearTimeout(timer);
+			}
+		}
+	};
 }
 
 async function send(request: ApiRequest, args: Parameters<ApiRequest>[0]): Promise<unknown> {
@@ -173,13 +240,23 @@ export async function openAIGenerateImages(
 			model: options.model,
 			prompt: options.prompt,
 			size: options.size,
-			quality: options.quality,
 			n: options.n,
-			response_format: options.responseFormat ?? "url",
+			...imageOptions(options.model, options.quality, options.responseFormat),
 		}),
 		throw: false,
 	})) as { data?: Array<{ url?: string; b64_json?: string }> };
 	return (json.data ?? []).flatMap((image) =>
 		image.b64_json ? [`data:image/png;base64,${image.b64_json}`] : image.url ? [image.url] : [],
 	);
+}
+
+/**
+ * The image options a model accepts. gpt-image models always return base64 and refuse `response_format`;
+ * they take low/medium/high/auto. dall-e-3 takes standard/hd and dall-e-2 no quality at all.
+ */
+export function imageOptions(model: string, quality: string, responseFormat?: string): Record<string, string> {
+	if (model.startsWith("gpt-image")) return { quality: ["low", "medium", "high", "auto"].includes(quality) ? quality : "auto" };
+	const base = { response_format: responseFormat ?? "url" };
+	if (model === "dall-e-3") return { ...base, quality: quality === "high" ? "hd" : "standard" };
+	return base;
 }

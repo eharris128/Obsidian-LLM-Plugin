@@ -1841,7 +1841,8 @@ export class ChatContainer extends Component {
 		};
 
 		// One loop for every provider: Claude, the OpenAI-compatible ones and Gemini.
-		const provider = createProvider(modelType, this.plugin.settings, createProviderFetch({ noCors: modelType === GPT4All }));
+		// The agent decides which models get tools (tiers, supportsAgentMode), not the adapter's short list.
+		const provider = createProvider(modelType, this.plugin.settings, createProviderFetch({ noCors: modelType === GPT4All }), { allowTools: true });
 		await agentLoop.run(
 			requestParams(modelType, params),
 			provider,

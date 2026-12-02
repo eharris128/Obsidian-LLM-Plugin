@@ -146,7 +146,8 @@ export class AgentLoop {
 			const result = await this.registry.executeTool(name, input);
 			return { text: `Error: ${result.error}`, isError: true };
 		}
-		if (!(await this.checkPermission(name, input))) return { text: "Action denied by user.", isError: true };
+		// A refusal is the user's choice, not a failure: it goes back as a plain result so the model doesn't retry it as an error.
+		if (!(await this.checkPermission(name, input))) return { text: "Action denied by user.", isError: false };
 		const result = await this.registry.executeTool(name, input);
 		if (!result.success) return { text: `Error: ${result.error}`, isError: true };
 		const text = result.result ?? "Done.";

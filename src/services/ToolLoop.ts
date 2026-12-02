@@ -100,6 +100,9 @@ export async function runToolLoop(options: ToolLoopOptions): Promise<string> {
 		}
 		callbacks.onUsage?.(totalInput, totalOutput);
 
+		// Stop pressed while the reply was streaming: don't run tools the user no longer wants.
+		if (signal?.aborted) break;
+
 		if (response.stopReason !== "tool_calls" || response.toolCalls.length === 0) break;
 		if (toolCallCount >= maxToolCalls) {
 			// Say why the agent halted, unless the model already said something.
@@ -135,5 +138,12 @@ async function runOne(
 		// The model's arguments were cut off or malformed. Running the tool with {} could do the wrong thing.
 		return { text: `Error: the input for ${call.name} wasn't valid JSON, so the tool was not run. Call it again with valid JSON.`, isError: true };
 	}
-	return execute({ name: call.name, input });
+	try {
+		const outcome = await execute({ name: call.name, input });
+		// Some providers reject an empty tool result.
+		return outcome.text === "" ? { ...outcome, text: "(no output)" } : outcome;
+	} catch (e) {
+		// A tool that throws is a failed tool, not a failed reply: tell the model and let it carry on.
+		return { text: `Error: ${e instanceof Error ? e.message : String(e)}`, isError: true };
+	}
 }

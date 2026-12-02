@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runToolLoop, toolLimitMessage, type ToolLoopCallbacks, type ToolOutcome } from "../../src/services/ToolLoop";
 import { AnthropicProvider, ProviderError, type ChatRequest, type FetchLike, type Provider, type StreamEvent, type ToolDefinition } from "../../src/vendor/providers";
-import { createOpenAICompatibleProvider } from "../../src/services/ChatProviders";
+import { createOpenAICompatibleProvider, createProvider } from "../../src/services/ChatProviders";
 
 // The module uses window timers (Obsidian popout windows); give it Node's in the tests.
 (globalThis as unknown as { window: object }).window ??= { setTimeout, clearTimeout };
@@ -142,8 +142,50 @@ test("Stop ends the loop before the next request or tool", async () => {
 		},
 	});
 	const result = await h.run();
-	assert.equal(requests.length, 1);
-	assert.equal(result.startsWith("a"), true);
+	assert.equal(requests.length, 1, "no request after Stop");
+	assert.equal(h.executed.length, 0, "execute was replaced by the aborting stub");
+	assert.equal(result, "a");
+});
+
+test("Stop while the reply is streaming runs no tools and sends no further request", async () => {
+	const controller = new AbortController();
+	let requests = 0;
+	const provider: Provider = {
+		id: "openai",
+		capabilities: () => ({ streaming: true, toolCalls: true, images: false }),
+		listModels: async () => [],
+		async *stream() {
+			requests++;
+			yield text("partial");
+			controller.abort();
+			yield call("c1", "read", {});
+			yield done("tool_calls");
+		},
+	};
+	const h = harness({ provider, signal: controller.signal });
+	assert.equal(await h.run(), "partial");
+	assert.deepEqual(h.executed, []);
+	assert.equal(requests, 1);
+});
+
+test("a tool that throws is reported to the model and the loop carries on", async () => {
+	const { provider, requests } = scripted([[call("c1", "read", {}), done("tool_calls")], [text("recovered"), done()]]);
+	const h = harness({
+		provider,
+		execute: async () => {
+			throw new Error("file is locked");
+		},
+	});
+	assert.equal(await h.run(), "recovered");
+	const result = requests[1].messages[2].content[0] as { content: string; isError?: boolean };
+	assert.deepEqual([result.content, result.isError], ["Error: file is locked", true]);
+});
+
+test("an empty tool result is replaced, since some providers reject an empty one", async () => {
+	const { provider, requests } = scripted([[call("c1", "read", {}), done("tool_calls")], [text("ok"), done()]]);
+	const h = harness({ provider, execute: async () => ({ text: "", isError: false }) });
+	await h.run();
+	assert.equal((requests[1].messages[2].content[0] as { content: string }).content, "(no output)");
 });
 
 test("a rate limit before the reply is retried; one after text started is not", async () => {
@@ -244,4 +286,59 @@ test("with the real OpenAI-compatible adapter: a streamed tool call runs and its
 	assert.equal(sent[3].content, "result of read");
 	assert.equal((bodies[0].tools as unknown[]).length, 1);
 	assert.deepEqual(h.usageSeen, [[9, 4], [24, 7]]);
+});
+
+const providerSettings = { openAIAPIKey: "k", mistralAPIKey: "k", claudeAPIKey: "k", geminiAPIKey: "k", ollamaHost: "http://localhost:11434", lmStudioHost: "http://localhost:1234" };
+const nothing: FetchLike = async () => ({ status: 200, headers: { get: () => null }, text: async () => "" });
+
+test("the agent can send tools to local models the adapter doesn't know; chat can't", () => {
+	// The adapter's own list is short; ToolSupportTier decides for the agent, so it asks for tools explicitly.
+	assert.equal(createProvider("lmStudio", providerSettings, nothing).capabilities("qwen2.5-7b").toolCalls, false);
+	assert.equal(createProvider("lmStudio", providerSettings, nothing, { allowTools: true }).capabilities("qwen2.5-7b").toolCalls, true);
+	assert.equal(createProvider("ollama", providerSettings, nothing).capabilities("some-new-model").toolCalls, false);
+	assert.equal(createProvider("ollama", providerSettings, nothing, { allowTools: true }).capabilities("some-new-model").toolCalls, true);
+	for (const type of ["openAI", "mistral", "claude", "gemini"]) {
+		const model = type === "claude" ? "claude-sonnet-5-5" : type === "gemini" ? "gemini-2.5-flash" : "gpt-4o";
+		assert.equal(createProvider(type, providerSettings, nothing, { allowTools: true }).capabilities(model).toolCalls, true, type);
+	}
+});
+
+test("a local model the adapter doesn't list can run a tool turn when the agent allows tools", async () => {
+	const sse = (chunks: object[]) => chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("") + "data: [DONE]\n\n";
+	const turns = [
+		sse([{ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "t1", type: "function", function: { name: "read", arguments: "{}" } }] } }] }, { choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] }]),
+		sse([{ choices: [{ index: 0, delta: { content: "done" } }] }, { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }]),
+	];
+	let n = 0;
+	const fetch: FetchLike = async () => ({ status: 200, headers: { get: () => null }, text: async () => turns[n++] });
+	const h = harness({ provider: createProvider("lmStudio", providerSettings, fetch, { allowTools: true }), request: { ...baseRequest, model: "qwen2.5-7b" } });
+	assert.equal(await h.run(), "done");
+	assert.equal(h.executed.length, 1);
+	await assert.rejects(
+		harness({ provider: createProvider("lmStudio", providerSettings, fetch), request: { ...baseRequest, model: "qwen2.5-7b" } }).run(),
+		/doesn't support tool calls/,
+	);
+});
+
+test("with the real Gemini adapter: a function call runs and its response goes back under the function's name, with the signature", async () => {
+	const sse = (parts: object[], finish = "STOP") => `data: ${JSON.stringify({ candidates: [{ content: { role: "model", parts }, finishReason: finish }], usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 2 } })}\n\n`;
+	const turns = [
+		sse([{ text: "Looking. " }, { functionCall: { id: "g1", name: "read", args: { path: "a.md" } }, thoughtSignature: "TS1" }]),
+		sse([{ text: "It says hi." }]),
+	];
+	const bodies: Array<{ contents: Array<{ role: string; parts: Array<Record<string, unknown>> }>; tools?: Array<{ functionDeclarations: Array<{ name: string }> }> }> = [];
+	let n = 0;
+	const fetch: FetchLike = async (_u, init) => {
+		bodies.push(JSON.parse(init.body ?? "{}"));
+		return { status: 200, headers: { get: () => null }, text: async () => turns[n++] };
+	};
+	const h = harness({ provider: createProvider("gemini", providerSettings, fetch), request: { ...baseRequest, model: "gemini-2.5-flash" } });
+	assert.equal(await h.run(), "Looking. It says hi.");
+	assert.deepEqual(h.executed, [{ name: "read", input: { path: "a.md" } }]);
+	assert.equal(bodies[0].tools?.[0].functionDeclarations[0].name, "read");
+	const model = bodies[1].contents[1];
+	assert.equal(model.role, "model");
+	assert.equal(model.parts.find((p) => "functionCall" in p)?.thoughtSignature, "TS1");
+	const response = bodies[1].contents[2].parts[0] as { functionResponse: { name: string; response: { output: string } } };
+	assert.deepEqual([response.functionResponse.name, response.functionResponse.response.output], ["read", "result of read"]);
 });

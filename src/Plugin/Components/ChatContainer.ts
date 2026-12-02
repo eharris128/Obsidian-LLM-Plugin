@@ -54,7 +54,7 @@ import {
 	setHistoryFilePath,
 } from "utils/utils";
 import { getErrorMessage, getErrorName } from "utils/errorUtils";
-import { completeText, consumeReply, createProvider, isClaudeOrGeminiType, isOpenAICompatibleType, streamReply, withSystemContext } from "services/ChatProviders";
+import { completeText, consumeReply, createProvider, historyModelName, isClaudeOrGeminiType, isOpenAICompatibleType, refusalNotice, requestParams, streamReply, waitingLabel } from "services/ChatProviders";
 import { createProviderFetch } from "services/providerTransport";
 import {
 	AdapterWithBasePath,
@@ -639,12 +639,12 @@ export class ChatContainer extends Component {
 	 */
 	private async streamProviderReply(params: ChatParams, modelType: string, modelName: string): Promise<void> {
 		this.setDiv(true);
-		this.showThinkingAnimation();
+		this.showThinkingAnimation(waitingLabel({ isDesktop: Platform.isDesktop, modelType }));
 
 		const provider = createProvider(modelType, this.plugin.settings, createProviderFetch({ noCors: modelType === GPT4All }));
 		const signal = this._abortController?.signal;
 		// Claude and Gemini get the vault context as a separate system prompt (see getParams).
-		const request = isClaudeOrGeminiType(modelType) ? withSystemContext(params) : params;
+		const request = requestParams(modelType, params);
 		let firstChunk = true;
 		await consumeReply(
 			streamReply(provider, request, { signal }),
@@ -653,7 +653,8 @@ export class ChatContainer extends Component {
 					this.lastTokenUsage = usage;
 				},
 				done: (stopReason) => {
-					if (stopReason === "refusal") new Notice("The model declined to answer this request.", 8000);
+					const notice = refusalNotice(stopReason);
+					if (notice) new Notice(notice, 8000);
 				},
 				text: (text) => {
 					if (firstChunk && text) {
@@ -678,8 +679,7 @@ export class ChatContainer extends Component {
 		const message_context = {
 			...params,
 			messages: this.getMessages(),
-			// The hosted providers' entries get their display name elsewhere; the local ones carry it with the message.
-			...(modelType === openAI || isClaudeOrGeminiType(modelType) ? {} : { modelName }),
+			...historyModelName(modelType, modelName),
 		} as ChatHistoryItem;
 		this.historyPush(message_context, this.currentVaultContext);
 	}

@@ -97,8 +97,9 @@ export async function getApiKeyValidity(providerKeyPair: ProviderKeyPair) {
 	try {
 		const { key, provider } = providerKeyPair;
 		if (provider !== openAI && provider !== claude && provider !== gemini) return false;
-		// Listing models is free and needs no particular model. A refused key throws a ProviderError
-		// carrying the HTTP status, handled below.
+		// Listing models is free and needs no particular model, but it only proves the key is accepted, not
+		// that the account has credit or can send messages (a billing problem shows on the first chat).
+		// A refused key throws a ProviderError carrying the HTTP status, handled below.
 		const adapter = createProvider(
 			provider,
 			{ openAIAPIKey: key, claudeAPIKey: key, geminiAPIKey: key, mistralAPIKey: "", ollamaHost: "", lmStudioHost: "" },

@@ -4,8 +4,12 @@ import {
 	completeText,
 	consumeReply,
 	createProvider,
+	historyModelName,
 	isClaudeOrGeminiType,
+	refusalNotice,
+	requestParams,
 	streamReply,
+	waitingLabel,
 	withSystemContext,
 } from "../../src/services/ChatProviders";
 import { ProviderError, type FetchLike } from "../../src/vendor/providers";
@@ -64,7 +68,7 @@ test("Claude: streams text and usage, key in x-api-key only, request as the plug
 	const body = seen[0].body;
 	assert.equal(body.max_tokens, 500);
 	for (const key of ["temperature", "cache_control", "fallbacks", "betas"]) assert.equal(key in body, false, key);
-	assert.ok(seen[0].url.endsWith("/v1/messages") || seen[0].url.includes("/v1/messages"));
+	assert.equal(new URL(seen[0].url).pathname, "/v1/messages");
 });
 
 test("Claude: the vault context goes in the system prompt, not the messages", async () => {
@@ -200,4 +204,27 @@ test("Claude over real HTTP: words stream as they arrive and Stop closes the con
 	} finally {
 		server.close();
 	}
+});
+
+test("the vault context is moved into a system prompt for Claude and Gemini only", () => {
+	const params = { model: "m", ...ask, systemContext: "ctx" };
+	for (const type of ["claude", "gemini"]) assert.equal(requestParams(type, params).messages[0].role, "system", type);
+	for (const type of ["openAI", "mistral", "ollama", "lmStudio", "GPT4All"]) assert.equal(requestParams(type, params), params, type);
+});
+
+test("history keeps the model name only for the local providers and Mistral", () => {
+	for (const type of ["openAI", "claude", "gemini"]) assert.deepEqual(historyModelName(type, "X"), {}, type);
+	for (const type of ["mistral", "ollama", "lmStudio", "GPT4All"]) assert.deepEqual(historyModelName(type, "X"), { modelName: "X" }, type);
+});
+
+test("only a refusal gets a notice", () => {
+	assert.match(refusalNotice("refusal") ?? "", /declined/);
+	for (const reason of ["end", "max_tokens", "cancelled", "other", "tool_calls"]) assert.equal(refusalNotice(reason), null, reason);
+});
+
+test("the thinking label says so when a reply can't stream", () => {
+	assert.equal(waitingLabel({ isDesktop: true, modelType: "claude" }), undefined);
+	assert.equal(waitingLabel({ isDesktop: true, modelType: "ollama" }), undefined);
+	assert.match(waitingLabel({ isDesktop: false, modelType: "claude" }) ?? "", /full reply/);
+	assert.match(waitingLabel({ isDesktop: true, modelType: "GPT4All" }) ?? "", /full reply/);
 });

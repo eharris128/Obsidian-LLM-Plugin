@@ -90,10 +90,12 @@ Input → `handleGenerateClick()` → message added to MessageStore (notifies su
 
 ### API integration
 
-- `openai` SDK — OpenAI chat/images; also Mistral (`https://api.mistral.ai/v1`), Ollama (`http://localhost:11434/v1`, models via `/api/tags`), LM Studio (`http://localhost:1234/v1`, models via `/v1/models`, placeholder key `"lm-studio"`).
-- `@anthropic-ai/sdk` — Claude + Claude Code (agent SDK).
-- `@google/genai` — Gemini (imported as `GoogleGenAI`; **not** the older `@google/generative-ai` — different API surface).
-- GPT4All — local server on port 4891.
+Chat, conversation titles, memory extraction and API-key checks for **every provider except Claude Code** go through the shared adapters in `src/vendor/providers` (see "Shared provider adapters" below): `services/ChatProviders.ts` builds the adapter per model type (`createProvider`), `streamReply` / `completeText` add retries and a local-server timeout, and `ChatContainer.streamProviderReply` is the one place a reply is streamed into the view.
+
+- OpenAI, Mistral (`https://api.mistral.ai/v1`), Ollama (`http://localhost:11434/v1`, models via `/api/tags`), LM Studio (`http://localhost:1234/v1`, models via `/v1/models`) and GPT4All (port 4891, non-streaming, always through `requestUrl`) use `OpenAICompatibleProvider` presets.
+- Claude uses `AnthropicProvider` (prompt caching and refusal fallbacks are deliberately off, see `createClaudeOrGeminiProvider`); Gemini uses `GoogleProvider`. Claude Code is separate (`claudeCodeMessage`, the Agent SDK).
+- Still on the SDKs directly: the agent loops (`AgentLoop.ts`, `ToolAdapters.ts`), OpenAI image generation, embeddings (`EmbeddingService`) and Whisper. `openai`, `@google/genai` and `@anthropic-ai/sdk` stay in `package.json` for those until they move.
+- Add provider behavior (a new model family's parameters, retries, error mapping) in the app's `packages/providers` and re-sync, not in the plugin's copy.
 
 ## Feature Systems — details in `.claude/rules/`
 
@@ -120,9 +122,9 @@ Shared conventions across features: Skills/Projects/Assistants/Memories folders 
 
 ## Shared provider adapters (`src/vendor/providers`)
 
-The Local Chat app's `packages/providers` (OpenAI-compatible, Anthropic, Gemini adapters) is copied into `src/vendor/providers` by `node scripts/sync-providers.mjs [path-to-app]` so a fix is made once for both projects. The app's repo is private, so this is a copy, not a submodule (CI and release builds can't check it out). **Never edit the copy**: change it in the app, run the script, commit the result. `SOURCE` records the app commit. The folder is excluded from eslint (the app lints and tests it) and the script writes the plugin's own `index.ts`, which exports only what the plugin uses.
+The Local Chat app's `packages/providers` (OpenAI-compatible, Anthropic, Gemini adapters) is copied into `src/vendor/providers` by `node scripts/sync-providers.mjs [path-to-app]` so a fix is made once for both projects. The app's repo is private, so this is a copy, not a submodule (CI and release builds can't check it out). **Never edit the copy**: change it in the app, run the script, commit the result. `SOURCE` records the app commit. The script validates first and swaps the copy in last, and writes the plugin's own `index.ts`, which exports only what the plugin uses. The folder is linted like the rest of `src/`, except `no-global-this`, `no-undef` and one redundant-cast check (see `eslint.config.mjs`).
 
-Adapters take an injected `FetchLike`: `createProviderFetch()` (`services/providerTransport.ts`) gives the page's `fetch` on desktop (streams) and `requestUrl` on mobile (no CORS, but the reply arrives at once). The Obsidian-free logic is in `services/ProviderFetch.ts` and is unit tested. On mobile an aborted request can't be cancelled (`requestUrl` has no abort), so Stop hides the reply but the provider still finishes and bills it. The adapters are not wired into chat yet; the old per-provider code in `utils/utils.ts` is still what runs.
+Adapters take an injected `FetchLike`: `createProviderFetch()` (`services/providerTransport.ts`) gives the page's `fetch` on desktop (streams) and `requestUrl` on mobile (no CORS, but the reply arrives at once; the chat shows "Waiting for the full reply" meanwhile). `{ noCors: true }` forces `requestUrl` on desktop too (GPT4All). The Obsidian-free logic is in `services/ProviderFetch.ts` and `services/ChatProviders.ts` and is unit tested. On mobile an aborted request can't be cancelled (`requestUrl` has no abort), so Stop hides the reply but the provider still finishes and bills it.
 
 ## Known Pitfalls
 

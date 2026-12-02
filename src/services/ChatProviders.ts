@@ -5,6 +5,7 @@
 
 import { GPT4All, claude, gemini, lmStudio, mistral, ollama, openAI } from "utils/constants";
 import { isOpenAIReasoningModel } from "utils/models";
+import { chooseTransport } from "services/ProviderFetch";
 import {
 	AnthropicProvider,
 	GoogleProvider,
@@ -103,6 +104,33 @@ export function createProvider(modelType: string, settings: ProviderSettings, fe
 export function withSystemContext<T extends { messages: PlainMessage[]; systemContext?: string }>(params: T): T {
 	if (!params.systemContext) return params;
 	return { ...params, messages: [{ role: "system", content: params.systemContext }, ...params.messages] };
+}
+
+/** The params to send for a model type: Claude and Gemini get the vault context as a system prompt, the others already carry it as a message. */
+export function requestParams<T extends { messages: PlainMessage[]; systemContext?: string }>(modelType: string, params: T): T {
+	return isClaudeOrGeminiType(modelType) ? withSystemContext(params) : params;
+}
+
+/**
+ * Extra fields for the saved history entry. The hosted providers' entries get their display name
+ * elsewhere; the local ones carry it with the message.
+ */
+export function historyModelName(modelType: string, modelName: string): { modelName?: string } {
+	return modelType === openAI || isClaudeOrGeminiType(modelType) ? {} : { modelName };
+}
+
+/** What to tell the user when a reply ends in a refusal, or null for any other ending. */
+export function refusalNotice(stopReason: string): string | null {
+	return stopReason === "refusal" ? "The model declined to answer this request." : null;
+}
+
+/**
+ * The text for the thinking animation when the reply can't stream (mobile, or GPT4All), so a long
+ * wait isn't mistaken for a freeze. Undefined when the reply streams.
+ */
+export function waitingLabel(options: { isDesktop: boolean; modelType: string }): string | undefined {
+	const transport = chooseTransport({ isDesktop: options.isDesktop, noCors: options.modelType === GPT4All });
+	return transport === "requestUrl" ? "Waiting for the full reply" : undefined;
 }
 
 interface PlainMessage {

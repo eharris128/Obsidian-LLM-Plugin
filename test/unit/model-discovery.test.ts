@@ -135,13 +135,3 @@ test("register: replaces earlier discovered entries, built-in ids win, other pro
 	registerDiscovered(undefined, catalog, names);
 	assert.deepEqual(Object.keys(catalog).sort(), ["GPT-4o", "Ollama: llama"]);
 });
-
-test("chat request fields: reasoning models get max_completion_tokens and no temperature", async () => {
-	const { chatSamplingParams } = await import("../../src/utils/models");
-	assert.deepEqual(chatSamplingParams("gpt-5.1", 1000, 0.7), { max_completion_tokens: 1000 });
-	assert.deepEqual(chatSamplingParams("o3", undefined, 0.7), {});
-	assert.deepEqual(chatSamplingParams("gpt-4o", 1000, 0.7), { max_tokens: 1000, temperature: 0.7 });
-	assert.deepEqual(chatSamplingParams("gpt-4o", undefined, undefined), {});
-	// a local model that happens to have an o-series-looking id is not OpenAI's
-	assert.deepEqual(chatSamplingParams("mistral-large-latest", 10, 0.1), { max_tokens: 10, temperature: 0.1 });
-});

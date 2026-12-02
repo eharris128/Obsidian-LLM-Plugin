@@ -5,7 +5,6 @@ import OpenAI from "openai";
 import {
 	openAI,
 	claude,
-	chat,
 	gemini,
 	images,
 } from "utils/constants";
@@ -16,7 +15,7 @@ import {
 // desktop-gated dynamic import() inside claudeCodeMessage().
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import { ensureClaudeCodeExecutable } from "services/ClaudeAgentSDKInstaller";
-import { models, modelNames, chatSamplingParams } from "utils/models";
+import { models, modelNames } from "utils/models";
 import { createProvider } from "services/ChatProviders";
 import { createProviderFetch } from "services/providerTransport";
 import {
@@ -234,7 +233,7 @@ export async function claudeCodeMessage(
 	return result;
 }
 
-/* FOR NOW USING GPT4ALL PARAMS, BUT SHOULD PROBABLY MAKE NEW OPENAI PARAMS TYPE */
+/** OpenAI image generation. (Chat goes through the shared provider adapters; see services/ChatProviders.ts.) */
 export async function openAIMessage(
 	params: ChatParams | ImageParams,
 	OpenAI_API_Key: string,
@@ -245,22 +244,6 @@ export async function openAIMessage(
 		apiKey: OpenAI_API_Key,
 		dangerouslyAllowBrowser: true,
 	});
-
-	if (endpointType === chat) {
-		const { model, messages, tokens, temperature } = params as ChatParams;
-		const stream = await openai.chat.completions.create(
-			{
-				model,
-				messages,
-				...chatSamplingParams(model, tokens, temperature),
-				stream: true,
-				stream_options: { include_usage: true },
-			},
-			{ path: endpoint }
-		);
-
-		return stream;
-	}
 
 	if (endpointType === images) {
 		const {

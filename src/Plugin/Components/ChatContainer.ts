@@ -63,9 +63,8 @@ import {
 } from "Types/obsidian-internals";
 import { AgentLoop, AgentCallbacks } from "services/AgentLoop";
 import { getToolTier, effectivePermissionMode } from "Plugin/ObsidianAgent/ToolSupportTier";
-import OpenAI from "openai";
 import { getClaudeCodeStatus, isClaudeCodeKnownInstalled } from "services/ClaudeAgentSDKInstaller";
-import { models, modelNames, claudeCodeModelArg } from "utils/models";
+import { models, modelNames, claudeCodeModelArg, claudeDefaultMaxTokens } from "utils/models";
 import { Header } from "./Header";
 import { MessageStore } from "./MessageStore";
 import { FileSelector } from "./FileSelector";
@@ -1497,38 +1496,6 @@ export class ChatContainer extends Component {
 		return out;
 	}
 
-	/** Build the right OpenAI-compatible client for a given provider. */
-	private createOpenAIClient(modelType: string): OpenAI {
-		if (modelType === ollama) {
-			return new OpenAI({
-				apiKey: "ollama",
-				baseURL: `${this.plugin.settings.ollamaHost}/v1`,
-				dangerouslyAllowBrowser: true,
-				timeout: 30000,
-			});
-		}
-		if (modelType === lmStudio) {
-			return new OpenAI({
-				apiKey: "lm-studio",
-				baseURL: `${this.plugin.settings.lmStudioHost}/v1`,
-				dangerouslyAllowBrowser: true,
-				timeout: 30000,
-			});
-		}
-		if (modelType === mistral) {
-			return new OpenAI({
-				apiKey: this.plugin.settings.mistralAPIKey,
-				baseURL: "https://api.mistral.ai/v1",
-				dangerouslyAllowBrowser: true,
-			});
-		}
-		// openAI
-		return new OpenAI({
-			apiKey: this.plugin.settings.openAIAPIKey,
-			dangerouslyAllowBrowser: true,
-		});
-	}
-
 	private async claudeCodeCanUseTool(
 		toolName: string,
 		input: Record<string, unknown>,
@@ -1873,17 +1840,16 @@ export class ChatContainer extends Component {
 			},
 		};
 
-		if (modelType === claude) {
-			await agentLoop.runAnthropic(
-				params,
-				this.plugin.settings.claudeAPIKey,
-				callbacks,
-				this._abortController?.signal
-			);
-		} else {
-			const client = this.createOpenAIClient(modelType);
-			await agentLoop.runOpenAICompatible(params, client, callbacks, this._abortController?.signal);
-		}
+		// One loop for every provider: Claude, the OpenAI-compatible ones and Gemini.
+		const provider = createProvider(modelType, this.plugin.settings, createProviderFetch({ noCors: modelType === GPT4All }));
+		await agentLoop.run(
+			requestParams(modelType, params),
+			provider,
+			callbacks,
+			this._abortController?.signal,
+			// Claude requires max_tokens, and models that think by default spend it on thinking first.
+			modelType === claude ? claudeDefaultMaxTokens(model) : undefined,
+		);
 
 		// Render final markdown
 		this.streamingDiv.empty();

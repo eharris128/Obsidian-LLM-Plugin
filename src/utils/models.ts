@@ -543,13 +543,3 @@ export function isOpenAIReasoningModel(id: string): boolean {
 	const listed = Object.values(models).find((m) => m.model === id);
 	return !listed || listed.type === openAI;
 }
-
-/** The token-limit and temperature fields of an OpenAI-style chat request, in the form the model accepts. */
-export function chatSamplingParams(
-	id: string,
-	tokens: number | undefined,
-	temperature: number | undefined,
-): { max_tokens?: number; max_completion_tokens?: number; temperature?: number } {
-	if (isOpenAIReasoningModel(id)) return tokens ? { max_completion_tokens: tokens } : {};
-	return { ...(tokens ? { max_tokens: tokens } : {}), ...(temperature === undefined ? {} : { temperature }) };
-}

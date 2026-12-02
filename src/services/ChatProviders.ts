@@ -3,11 +3,14 @@
 //
 // No Obsidian imports (the caller passes the `FetchLike`), so this can be unit tested.
 
-import { GPT4All, lmStudio, mistral, ollama, openAI } from "utils/constants";
+import { GPT4All, claude, gemini, lmStudio, mistral, ollama, openAI } from "utils/constants";
 import { isOpenAIReasoningModel } from "utils/models";
 import {
+	AnthropicProvider,
+	GoogleProvider,
 	OpenAICompatibleProvider,
 	ProviderError,
+	type Provider,
 	collect,
 	type ChatMessage,
 	type ChatRequest,
@@ -18,6 +21,8 @@ import {
 
 /** The part of the plugin settings the providers need. */
 export interface ProviderSettings {
+	claudeAPIKey?: string;
+	geminiAPIKey?: string;
 	openAIAPIKey: string;
 	mistralAPIKey: string;
 	ollamaHost: string;
@@ -54,6 +59,50 @@ export function createOpenAICompatibleProvider(
 		default:
 			throw new Error(`No OpenAI-compatible provider for model type "${modelType}"`);
 	}
+}
+
+/** A catalog model type served by the shared Claude or Gemini adapter. */
+export function isClaudeOrGeminiType(modelType: string): boolean {
+	return modelType === claude || modelType === gemini;
+}
+
+/**
+ * The adapter for Claude or Gemini. Claude keeps the request exactly as the plugin sent it before: no
+ * prompt caching and no server-side refusal fallbacks (both are on by default in the adapter, and both
+ * change what is sent), and no SDK retries (`streamWithRetry` does that for every provider).
+ */
+export function createClaudeOrGeminiProvider(
+	modelType: string,
+	settings: ProviderSettings,
+	fetch: FetchLike,
+): Provider {
+	if (modelType === claude) {
+		return new AnthropicProvider({
+			apiKey: settings.claudeAPIKey ?? "",
+			fetch,
+			maxRetries: 0,
+			promptCaching: false,
+			refusalFallbacks: false,
+		});
+	}
+	if (modelType === gemini) return new GoogleProvider({ apiKey: settings.geminiAPIKey ?? "", fetch });
+	throw new Error(`No Claude or Gemini provider for model type "${modelType}"`);
+}
+
+/** The adapter for any model type this module serves. */
+export function createProvider(modelType: string, settings: ProviderSettings, fetch: FetchLike): Provider {
+	return isClaudeOrGeminiType(modelType)
+		? createClaudeOrGeminiProvider(modelType, settings, fetch)
+		: createOpenAICompatibleProvider(modelType, settings, fetch);
+}
+
+/**
+ * Claude and Gemini take the vault context as `systemContext`, not as a system message in the list
+ * (the OpenAI-compatible providers get it as a leading system message). Puts it in front.
+ */
+export function withSystemContext<T extends { messages: PlainMessage[]; systemContext?: string }>(params: T): T {
+	if (!params.systemContext) return params;
+	return { ...params, messages: [{ role: "system", content: params.systemContext }, ...params.messages] };
 }
 
 interface PlainMessage {
@@ -125,7 +174,7 @@ export function retryDelayMs(error: ProviderError, attempt: number): number {
  * never answers. A failure after the reply started is not retried (the text already shown would repeat).
  */
 export async function* streamWithRetry(
-	provider: OpenAICompatibleProvider,
+	provider: Provider,
 	request: ChatRequest,
 	options: StreamOptions = {},
 ) {
@@ -178,7 +227,7 @@ export async function* streamWithRetry(
 
 /** Streams a reply to `params`, yielding the adapter's events. */
 export function streamReply(
-	provider: OpenAICompatibleProvider,
+	provider: Provider,
 	params: PlainParams,
 	options: StreamOptions = {},
 ): AsyncIterable<StreamEvent> {
@@ -193,11 +242,15 @@ export const REASONING_MIN_TOKENS = 4096;
 
 /** A whole reply as text, for the small calls (titles, memory extraction). */
 export async function completeText(
-	provider: OpenAICompatibleProvider,
+	provider: Provider,
 	params: PlainParams,
 	options: StreamOptions = {},
 ): Promise<ChatResponse> {
-	const tokens = isOpenAIReasoningModel(params.model) ? Math.max(params.tokens ?? 0, REASONING_MIN_TOKENS) : params.tokens;
+	// Models that think before answering spend the limit on thinking first: OpenAI reasoning models,
+	// Claude 5 and Gemini 2.5+ (Gemini counts thinking tokens against maxOutputTokens too).
+	const thinks =
+		isOpenAIReasoningModel(params.model) || /^claude-(fable|opus|sonnet|haiku)-5/.test(params.model) || params.model.startsWith("gemini");
+	const tokens = thinks ? Math.max(params.tokens ?? 0, REASONING_MIN_TOKENS) : params.tokens;
 	return collect(streamReply(provider, { ...params, tokens }, options));
 }
 
@@ -207,12 +260,18 @@ export async function completeText(
  */
 export async function consumeReply(
 	events: AsyncIterable<StreamEvent>,
-	handlers: { text: (text: string) => void; usage: (usage: { inputTokens: number; outputTokens: number }) => void },
+	handlers: {
+		text: (text: string) => void;
+		usage: (usage: { inputTokens: number; outputTokens: number }) => void;
+		/** The reply ended; `stopReason` says why ("end", "refusal", "max_tokens", …). */
+		done?: (stopReason: string) => void;
+	},
 	signal?: ChatRequest["signal"],
 ): Promise<void> {
 	for await (const event of events) {
 		if (signal?.aborted) break;
 		if (event.type === "text") handlers.text(event.text);
 		else if (event.type === "usage") handlers.usage({ inputTokens: event.usage.inputTokens, outputTokens: event.usage.outputTokens });
+		else if (event.type === "done") handlers.done?.(event.stopReason);
 	}
 }

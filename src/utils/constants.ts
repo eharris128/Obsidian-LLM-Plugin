@@ -26,8 +26,6 @@ export const claudeHaiku55Model = "claude-haiku-5-5"
 export const claudeSonnet46Model = "claude-sonnet-4-6"
 export const claudeOpus46Model = "claude-opus-4-6"
 export const claudeHaiku45Model = "claude-haiku-4-5-20251001"
-// Cheapest current model: the API-key check only needs a 1-token reply.
-export const claudeValidationModel = claudeHaiku55Model
 export const gemini2FlashStableModel = "gemini-2.0-flash"
 export const gemini2FlashLiteModel = "gemini-2.0-flash-lite"
 export const gemini25ProModel = "gemini-2.5-pro"

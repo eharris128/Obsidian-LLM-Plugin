@@ -33,14 +33,6 @@ import {
 	claudeCode,
 	claudeCodeEndpoint,
 	gemini,
-	gemini2FlashStableModel,
-	gemini2FlashLiteModel,
-	gemini25ProModel,
-	gemini25FlashModel,
-	gemini25FlashLiteModel,
-	gemini3ProPreviewModel,
-	geminiFlashLatestModel,
-	geminiFlashLiteLatestModel,
 	GPT4All,
 	images,
 	messages,
@@ -57,14 +49,12 @@ import {
 	getGpt4AllPath,
 	getSettingType,
 	getViewInfo,
-	claudeMessage,
-	geminiMessage,
 	openAIMessage,
 	setHistoryIndex,
 	setHistoryFilePath,
 } from "utils/utils";
 import { getErrorMessage, getErrorName } from "utils/errorUtils";
-import { completeText, consumeReply, createOpenAICompatibleProvider, isOpenAICompatibleType, streamReply } from "services/ChatProviders";
+import { completeText, consumeReply, createProvider, isClaudeOrGeminiType, isOpenAICompatibleType, streamReply, withSystemContext } from "services/ChatProviders";
 import { createProviderFetch } from "services/providerTransport";
 import {
 	AdapterWithBasePath,
@@ -74,9 +64,7 @@ import {
 import { AgentLoop, AgentCallbacks } from "services/AgentLoop";
 import { getToolTier, effectivePermissionMode } from "Plugin/ObsidianAgent/ToolSupportTier";
 import OpenAI from "openai";
-import { createAnthropicClient } from "services/AnthropicClientFactory";
 import { getClaudeCodeStatus, isClaudeCodeKnownInstalled } from "services/ClaudeAgentSDKInstaller";
-import { GoogleGenAI } from "@google/genai";
 import { models, modelNames, claudeCodeModelArg } from "utils/models";
 import { Header } from "./Header";
 import { MessageStore } from "./MessageStore";
@@ -633,161 +621,39 @@ export class ChatContainer extends Component {
 		}
 		// End Claude Code handling
 
-		// Check if the model is any Gemini model
-		const isGeminiModel = [
-			gemini2FlashStableModel,
-			gemini2FlashLiteModel,
-			gemini25ProModel,
-			gemini25FlashModel,
-			gemini25FlashLiteModel,
-			gemini3ProPreviewModel,
-			geminiFlashLatestModel,
-			geminiFlashLiteLatestModel
-		].includes(model);
-
-		if (isGeminiModel) {
-			this.setDiv(true);
-			this.showThinkingAnimation();
-			
-			const stream = await geminiMessage(
-				params as ChatParams,
-				this.plugin.settings.geminiAPIKey
-			);
-
-			try {
-				let firstChunk = true;
-				let geminiUsageMeta: { promptTokenCount?: number; candidatesTokenCount?: number } | null = null;
-				for await (const chunk of stream) {
-					if (this._abortController?.signal.aborted) break;
-					const chunkText = chunk.text || "";
-					if (firstChunk && chunkText) {
-						this.streamingDiv.empty();
-						firstChunk = false;
-					}
-					this.previewText += chunkText;
-					if (!firstChunk) {
-						this.streamingDiv.textContent = this.previewText;
-						this.historyMessages.scroll(0, 9999);
-					}
-					if ((chunk as { usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number } }).usageMetadata) geminiUsageMeta = (chunk as { usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number } }).usageMetadata ?? null;
-				}
-				if (geminiUsageMeta) {
-					this.lastTokenUsage = {
-						inputTokens: geminiUsageMeta.promptTokenCount ?? 0,
-						outputTokens: geminiUsageMeta.candidatesTokenCount ?? 0,
-					};
-				}
-			} catch (err) {
-				logger.error(err);
-				return false;
-			}
-
-			this.streamingDiv.empty();
-			await this.renderMarkdown(this.previewText, this.streamingDiv);
-			this.messageStore.addMessage({
-				role: assistant,
-				content: this.previewText,
-			});
-			const message_context = {
-				...(params as ChatParams),
-				messages: this.getMessages(),
-			} as ChatHistoryItem;
-			this.historyPush(message_context, this.currentVaultContext);
-			return true;
-		}
-
-		if (modelEndpoint === messages) {
-			this.setDiv(true);
-			this.showThinkingAnimation();
-			
-			const stream = await claudeMessage(
-				params as ChatParams,
-				this.plugin.settings.claudeAPIKey
-			);
-
-			// Wire up abort: calling stream.abort() causes finalMessage() to
-			// reject, which is caught below and treated as a graceful stop.
-			const abortHandler = () => stream.abort();
-			this._abortController?.signal.addEventListener("abort", abortHandler, { once: true });
-
-			let firstText = true;
-			stream.on("text", (text) => {
-				if (firstText && text) {
-					this.streamingDiv.empty();
-					firstText = false;
-				}
-				this.previewText += text || "";
-				if (!firstText) {
-					this.streamingDiv.textContent = this.previewText;
-					this.historyMessages.scroll(0, 9999);
-				}
-			});
-
-			// Wait for the stream to finish before post-processing.
-			// Without this await, execution falls through immediately while text
-			// events are still firing, so previewText is "" when
-			// MarkdownRenderer.render and messageStore.addMessage are called.
-			let finalClaudeMsg: Awaited<ReturnType<typeof stream.finalMessage>> | null = null;
-			try {
-				finalClaudeMsg = await stream.finalMessage();
-			} catch (err) {
-				// Abort requested — fall through with whatever previewText we have
-				if (!this._abortController?.signal.aborted) throw err;
-			} finally {
-				this._abortController?.signal.removeEventListener("abort", abortHandler);
-			}
-			if (finalClaudeMsg?.usage) {
-				this.lastTokenUsage = {
-					inputTokens: finalClaudeMsg.usage.input_tokens,
-					outputTokens: finalClaudeMsg.usage.output_tokens,
-				};
-			}
-
-			this.streamingDiv.empty();
-			await this.renderMarkdown(this.previewText, this.streamingDiv);
-			this.messageStore.addMessage({
-				role: assistant,
-				content: this.previewText,
-			});
-			const message_context = {
-				...(params as ChatParams),
-				messages: this.getMessages(),
-			} as ChatHistoryItem;
-			this.historyPush(message_context, this.currentVaultContext);
-			return true;
-		}
-		// OpenAI, Mistral, Ollama, LM Studio and GPT4All all go through the shared OpenAI-compatible adapter.
-		if (isOpenAICompatibleType(modelType) && (modelType !== openAI || modelEndpoint === chat)) {
+		// Every provider except Claude Code (and OpenAI's image endpoint) goes through the shared adapters.
+		if (isClaudeOrGeminiType(modelType) || (isOpenAICompatibleType(modelType) && (modelType !== openAI || modelEndpoint === chat))) {
 			if (modelType === mistral && !this.plugin.settings.mistralAPIKey) {
 				throw new Error("No Mistral API key");
 			}
-			await this.streamOpenAICompatible(params as ChatParams, modelType, modelName);
+			await this.streamProviderReply(params as ChatParams, modelType, modelName);
 			return true;
 		}
 		return true;
 	}
 
 	/**
-	 * Streams a reply from an OpenAI-compatible provider into the chat view, then saves it. One path for
-	 * OpenAI, Mistral, Ollama, LM Studio and GPT4All; the differences live in the adapter's presets.
-	 * GPT4All's server doesn't stream, so its reply arrives whole.
+	 * Streams a reply from a shared provider adapter into the chat view, then saves it. One path for
+	 * OpenAI, Mistral, Ollama, LM Studio, GPT4All, Claude and Gemini; the differences live in the adapters.
+	 * GPT4All's server doesn't stream, and neither does `requestUrl` on mobile, so those replies arrive whole.
 	 */
-	private async streamOpenAICompatible(params: ChatParams, modelType: string, modelName: string): Promise<void> {
+	private async streamProviderReply(params: ChatParams, modelType: string, modelName: string): Promise<void> {
 		this.setDiv(true);
 		this.showThinkingAnimation();
 
-		const provider = createOpenAICompatibleProvider(
-			modelType,
-			this.plugin.settings,
-			createProviderFetch({ noCors: modelType === GPT4All }),
-		);
+		const provider = createProvider(modelType, this.plugin.settings, createProviderFetch({ noCors: modelType === GPT4All }));
 		const signal = this._abortController?.signal;
+		// Claude and Gemini get the vault context as a separate system prompt (see getParams).
+		const request = isClaudeOrGeminiType(modelType) ? withSystemContext(params) : params;
 		let firstChunk = true;
 		await consumeReply(
-			streamReply(provider, params, { signal }),
+			streamReply(provider, request, { signal }),
 			{
 				usage: (usage) => {
 					this.lastTokenUsage = usage;
+				},
+				done: (stopReason) => {
+					if (stopReason === "refusal") new Notice("The model declined to answer this request.", 8000);
 				},
 				text: (text) => {
 					if (firstChunk && text) {
@@ -812,8 +678,8 @@ export class ChatContainer extends Component {
 		const message_context = {
 			...params,
 			messages: this.getMessages(),
-			// OpenAI's entries get their display name elsewhere; the others carry it with the message.
-			...(modelType === openAI ? {} : { modelName }),
+			// The hosted providers' entries get their display name elsewhere; the local ones carry it with the message.
+			...(modelType === openAI || isClaudeOrGeminiType(modelType) ? {} : { modelName }),
 		} as ChatHistoryItem;
 		this.historyPush(message_context, this.currentVaultContext);
 	}
@@ -2337,41 +2203,11 @@ export class ChatContainer extends Component {
 				},
 			];
 
-		// ── OpenAI / Mistral / Ollama / LM Studio (all OpenAI-compatible) ───
-		if (
-			modelType === openAI ||
-			modelType === mistral ||
-			modelType === ollama ||
-			modelType === lmStudio
-		) {
-			const provider = createOpenAICompatibleProvider(modelType, this.plugin.settings, createProviderFetch());
+		// ── Every provider but GPT4All and Claude Code ────────────────────
+		if (modelType !== GPT4All && (isClaudeOrGeminiType(modelType) || isOpenAICompatibleType(modelType))) {
+			const provider = createProvider(modelType, this.plugin.settings, createProviderFetch());
 			const reply = await completeText(provider, { model, messages: titleRequest, tokens: 20, temperature: 0.3 });
 			return reply.text.trim();
-		}
-
-		// ── Claude ────────────────────────────────────────────────────────
-		if (modelType === claude) {
-			const client = createAnthropicClient(this.plugin.settings.claudeAPIKey);
-			const resp = await client.messages.create({
-				model,
-				max_tokens: 20,
-				messages: titleRequest,
-			});
-			const block = resp.content[0];
-			return block.type === "text" ? block.text.trim() : "";
-		}
-
-		// ── Gemini ────────────────────────────────────────────────────────
-		if (modelType === gemini) {
-			const client = new GoogleGenAI({
-				apiKey: this.plugin.settings.geminiAPIKey,
-			});
-			const contents = titleRequest.map((m) => ({
-				role: m.role === "user" ? "user" : "model",
-				parts: [{ text: m.content }],
-			}));
-			const resp = await client.models.generateContent({ model, contents });
-			return resp.text?.trim() ?? "";
 		}
 
 		// GPT4All — not worth a separate HTTP call; let the fallback handle it.
@@ -4771,41 +4607,10 @@ export class ChatContainer extends Component {
 	private buildMemoryCallModel(): ((system: string, user: string) => Promise<string>) | null {
 		const { model, modelType } = getViewInfo(this.plugin, this.viewType);
 
-		if (modelType === claude) {
+		// Every provider the shared adapters serve, except GPT4All (not worth a separate call).
+		if (modelType !== GPT4All && (isClaudeOrGeminiType(modelType) || isOpenAICompatibleType(modelType))) {
 			return async (system: string, user: string) => {
-				const client = createAnthropicClient(this.plugin.settings.claudeAPIKey);
-				const resp = await client.messages.create({
-					model,
-					max_tokens: 1024,
-					system,
-					messages: [{ role: "user", content: user }],
-				});
-				const block = resp.content[0];
-				return block.type === "text" ? block.text : "";
-			};
-		}
-
-		if (modelType === gemini) {
-			return async (system: string, user: string) => {
-				const client = new GoogleGenAI({ apiKey: this.plugin.settings.geminiAPIKey });
-				const resp = await client.models.generateContent({
-					model,
-					contents: [{ role: "user", parts: [{ text: user }] }],
-					config: { systemInstruction: system },
-				});
-				return resp.text?.trim() ?? "";
-			};
-		}
-
-		// OpenAI-compatible (openAI, mistral, ollama, lmStudio)
-		if (
-			modelType === openAI ||
-			modelType === mistral ||
-			modelType === ollama ||
-			modelType === lmStudio
-		) {
-			return async (system: string, user: string) => {
-				const provider = createOpenAICompatibleProvider(modelType, this.plugin.settings, createProviderFetch());
+				const provider = createProvider(modelType, this.plugin.settings, createProviderFetch());
 				const reply = await completeText(provider, {
 					model,
 					tokens: 1024,

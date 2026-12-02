@@ -2,14 +2,11 @@ import LLMPlugin from "main";
 import { logger } from "./logger";
 import { Editor, Platform, requestUrl } from "obsidian";
 import OpenAI from "openai";
-import { createAnthropicClient } from "services/AnthropicClientFactory";
 import {
 	openAI,
 	claude,
 	chat,
-	claudeValidationModel,
 	gemini,
-	gemini2FlashStableModel,
 	images,
 } from "utils/constants";
 // IMPORTANT (KTD8): the agent SDK must never be statically value-imported —
@@ -20,7 +17,7 @@ import {
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import { ensureClaudeCodeExecutable } from "services/ClaudeAgentSDKInstaller";
 import { models, modelNames, chatSamplingParams } from "utils/models";
-import { createOpenAICompatibleProvider } from "services/ChatProviders";
+import { createProvider } from "services/ChatProviders";
 import { createProviderFetch } from "services/providerTransport";
 import {
 	ChatParams,
@@ -30,46 +27,7 @@ import {
 	ViewType,
 } from "Types/types";
 import { SingletonNotice } from "Plugin/Components/SingletonNotice";
-import { GoogleGenAI } from "@google/genai";
-import { getErrorStatus } from "utils/errorUtils";
-
-async function retryWithBackoff<T>(
-	fn: () => Promise<T>,
-	maxRetries = 5,
-	baseDelayMs = 1000
-): Promise<T> {
-	for (let attempt = 0; attempt <= maxRetries; attempt++) {
-		try {
-			return await fn();
-		} catch (error: unknown) {
-			const e = error as { status?: number; httpStatus?: number; code?: number; headers?: { get?: (k: string) => string; [k: string]: unknown }; errorDetails?: Array<{ metadata?: { retry_delay?: string } }> };
-			const status = e?.status ?? e?.httpStatus ?? e?.code;
-			if (status === 429 && attempt < maxRetries) {
-				const delay = baseDelayMs * Math.pow(2, attempt);
-				const jitter = Math.random() * delay * 0.5;
-				await new Promise((r) => window.setTimeout(r, delay + jitter));
-				continue;
-			}
-			if (status === 429) {
-				const retryAfterRaw =
-					e?.headers?.get?.("retry-after") ??
-					e?.headers?.["retry-after"] ??
-					e?.errorDetails?.[0]?.metadata?.retry_delay;
-				const retryAfter =
-					typeof retryAfterRaw === "string" || typeof retryAfterRaw === "number"
-						? String(retryAfterRaw)
-						: null;
-				const retryMsg = retryAfter
-					? `Rate limit exceeded — retry after ${retryAfter} seconds.`
-					: "Rate limit exceeded — please wait a moment and try again.";
-				const rateLimitError: Error & { status: number } = Object.assign(new Error(retryMsg), { status: 429 });
-				throw rateLimitError;
-			}
-			throw error;
-		}
-	}
-	throw new Error("retryWithBackoff: unreachable");
-}
+import { getErrorMessage, getErrorStatus } from "utils/errorUtils";
 
 export function getGpt4AllPath(plugin: LLMPlugin) {
 	const platform = plugin.os.platform();
@@ -138,46 +96,27 @@ export async function fetchLMStudioModels(host: string): Promise<string[]> {
 export async function getApiKeyValidity(providerKeyPair: ProviderKeyPair) {
 	try {
 		const { key, provider } = providerKeyPair;
-		if (provider === openAI) {
-			// A refused key throws a ProviderError with the HTTP status (401), handled below.
-			const openAIProvider = createOpenAICompatibleProvider(
-				openAI,
-				{ openAIAPIKey: key, mistralAPIKey: "", ollamaHost: "", lmStudioHost: "" },
-				createProviderFetch(),
-			);
-			await openAIProvider.listModels();
-			return { provider, valid: true };
-		} else if (provider === claude) {
-			const client = createAnthropicClient(key);
-			try {
-				await client.messages.create({
-					model: claudeValidationModel,
-					max_tokens: 1,
-					messages: [{ role: "user", content: "Reply 'a'" }],
-				});
-			} catch (error) {
-				// A key that authenticated but can't use the check model (not rolled out to the workspace
-				// yet, or restricted) is still a valid key. Anything else, 401 included, is not.
-				const status = getErrorStatus(error);
-				if (status !== 403 && status !== 404) throw error;
-			}
-			return { provider, valid: true };
-		} else if (provider === gemini) {
-			const client = new GoogleGenAI({ apiKey: key });
-			await retryWithBackoff(() =>
-				client.models.generateContent({
-					model: gemini2FlashStableModel,
-					contents: "Reply 'a'",
-					config: {
-						candidateCount: 1,
-						maxOutputTokens: 1,
-					},
-				})
-			);
-			return { provider, valid: true };
+		if (provider !== openAI && provider !== claude && provider !== gemini) return false;
+		// Listing models is free and needs no particular model. A refused key throws a ProviderError
+		// carrying the HTTP status, handled below.
+		const adapter = createProvider(
+			provider,
+			{ openAIAPIKey: key, claudeAPIKey: key, geminiAPIKey: key, mistralAPIKey: "", ollamaHost: "", lmStudioHost: "" },
+			createProviderFetch(),
+		);
+		try {
+			await adapter.listModels();
+		} catch (error) {
+			// A Claude key that authenticated but may not list models (restricted workspace) is still a valid key.
+			const status = getErrorStatus(error);
+			if (provider !== claude || (status !== 403 && status !== 404)) throw error;
 		}
+		return { provider, valid: true };
 	} catch (error) {
-		if (getErrorStatus(error) === 401) {
+		// Gemini answers a bad key with a 400, not a 401.
+		const refused =
+			getErrorStatus(error) === 401 || (providerKeyPair.provider === gemini && /api key not valid/i.test(getErrorMessage(error)));
+		if (refused) {
 			logger.error(`Invalid API key for ${providerKeyPair.provider}.`);
 			SingletonNotice.show(
 				`Invalid API key for ${upperCaseFirst(
@@ -187,39 +126,6 @@ export async function getApiKeyValidity(providerKeyPair: ProviderKeyPair) {
 		}
 		return false;
 	}
-}
-
-export async function geminiMessage(
-	params: ChatParams,
-	Gemini_API_KEY: string
-) {
-	const { model, topP, messages, tokens, temperature, systemContext } = params;
-	const client = new GoogleGenAI({ apiKey: Gemini_API_KEY });
-
-	const contents = messages.map((message) => {
-		// NOTE -> If we want to provide previous model responses to Gemini, we need to convert them to the correct format.
-		// the 'assistant' role is swapped out with the 'model' role.
-		const role = message.role === "user" ? "user" : "model";
-		return {
-			role,
-			parts: [{ text: message.content }],
-		};
-	});
-
-	const stream = await retryWithBackoff(() =>
-		client.models.generateContentStream({
-			model,
-			contents,
-			config: {
-				candidateCount: 1,
-				...(tokens ? { maxOutputTokens: tokens } : {}),
-				temperature,
-				topP: topP ?? undefined,
-				...(systemContext ? { systemInstruction: systemContext } : {}),
-			},
-		})
-	);
-	return stream;
 }
 
 let eventsMaxListenersPatched = false;
@@ -325,33 +231,6 @@ export async function claudeCodeMessage(
 		},
 	});
 	return result;
-}
-
-export async function claudeMessage(
-	params: ChatParams,
-	Claude_API_KEY: string
-) {
-	const client = createAnthropicClient(Claude_API_KEY);
-
-	const { model, messages, tokens, systemContext } = params;
-
-	// Anthropic SDK Docs - https://github.com/anthropics/anthropic-sdk-typescript/blob/HEAD/helpers.md#messagestream-api
-	// Claude API requires max_tokens — omitting it is an error. When the caller
-	// passes undefined (smart default / no user override), use a large safe ceiling
-	// so the model can respond fully. The caller (resolveEffectiveMaxTokens) already
-	// enforces user overrides and model-specific caps before passing tokens here.
-	// Claude only accepts "user" | "assistant" in its messages array;
-	// system context is passed via the separate `system` parameter.
-	type ClaudeMessage = { role: "user" | "assistant"; content: string };
-	const stream = client.messages.stream({
-		model,
-		messages: messages.filter(m => m.role !== "system") as ClaudeMessage[],
-		max_tokens: tokens ?? 64_000,
-		// No temperature: API version 2026-10-21 (sent by SDK 1.x) rejects temperature/top_p/top_k on every Claude model.
-		stream: true,
-		...(systemContext ? { system: systemContext } : {}),
-	});
-	return stream;
 }
 
 /* FOR NOW USING GPT4ALL PARAMS, BUT SHOULD PROBABLY MAKE NEW OPENAI PARAMS TYPE */

@@ -40,23 +40,34 @@ function v1(host: string): string {
 	return `${host.trim().replace(/\/+$/, "")}/v1`;
 }
 
+export interface ProviderOptions {
+	/**
+	 * Send tools even to a model the adapter doesn't list as tool-capable. The adapter only knows a few
+	 * local model names; the agent decides for itself which models may use tools (ToolSupportTier,
+	 * `supportsAgentMode`), so it asks for this.
+	 */
+	allowTools?: boolean;
+}
+
 /** The adapter for a model type. Throws for a type this module doesn't serve. */
 export function createOpenAICompatibleProvider(
 	modelType: string,
 	settings: ProviderSettings,
 	fetch: FetchLike,
+	options: ProviderOptions = {},
 ): OpenAICompatibleProvider {
+	const capabilities = options.allowTools ? { toolCalls: true } : undefined;
 	switch (modelType) {
 		case openAI:
-			return new OpenAICompatibleProvider({ preset: "openai", apiKey: settings.openAIAPIKey, fetch });
+			return new OpenAICompatibleProvider({ preset: "openai", apiKey: settings.openAIAPIKey, fetch, capabilities });
 		case mistral:
-			return new OpenAICompatibleProvider({ preset: "mistral", apiKey: settings.mistralAPIKey, fetch });
+			return new OpenAICompatibleProvider({ preset: "mistral", apiKey: settings.mistralAPIKey, fetch, capabilities });
 		case ollama:
-			return new OpenAICompatibleProvider({ preset: "ollama", baseUrl: v1(settings.ollamaHost), fetch });
+			return new OpenAICompatibleProvider({ preset: "ollama", baseUrl: v1(settings.ollamaHost), fetch, capabilities });
 		case lmStudio:
-			return new OpenAICompatibleProvider({ preset: "lmstudio", baseUrl: v1(settings.lmStudioHost), fetch });
+			return new OpenAICompatibleProvider({ preset: "lmstudio", baseUrl: v1(settings.lmStudioHost), fetch, capabilities });
 		case GPT4All:
-			return new OpenAICompatibleProvider({ preset: "gpt4all", fetch });
+			return new OpenAICompatibleProvider({ preset: "gpt4all", fetch, capabilities });
 		default:
 			throw new Error(`No OpenAI-compatible provider for model type "${modelType}"`);
 	}
@@ -91,10 +102,15 @@ export function createClaudeOrGeminiProvider(
 }
 
 /** The adapter for any model type this module serves. */
-export function createProvider(modelType: string, settings: ProviderSettings, fetch: FetchLike): Provider {
+export function createProvider(
+	modelType: string,
+	settings: ProviderSettings,
+	fetch: FetchLike,
+	options: ProviderOptions = {},
+): Provider {
 	return isClaudeOrGeminiType(modelType)
 		? createClaudeOrGeminiProvider(modelType, settings, fetch)
-		: createOpenAICompatibleProvider(modelType, settings, fetch);
+		: createOpenAICompatibleProvider(modelType, settings, fetch, options);
 }
 
 /**

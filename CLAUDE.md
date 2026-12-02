@@ -77,8 +77,8 @@ Input → `handleGenerateClick()` → message added to MessageStore (notifies su
 
 - `enterStopMode(sendButton)` creates the controller and swaps send → red `square` stop icon (`.llm-stop-mode`); `exitStopMode(sendButton)` clears and restores. Called by `handleGenerateClick` at every entry/exit point (including `/remember` early return and pure-prompt skill path).
 - Send button onClick and Enter keydown both check `_abortController` first — if set, they `.abort()` instead of starting a new generation.
-- Provider streaming `for await` loops check `signal.aborted` and break; the Anthropic non-agent path also wires `signal.addEventListener("abort", () => stream.abort())`.
-- `AgentLoop.runAnthropic` / `runOpenAICompatible` accept an optional `signal?: AbortSignal` 4th param; `runAgentMode` passes the controller's signal.
+- Replies are consumed by `consumeReply` (`services/ChatProviders.ts`), which stops at `signal.aborted`; the signal is also passed to the adapter, so the HTTP request itself is aborted (desktop; `requestUrl` on mobile can't be cancelled).
+- `AgentLoop.run` (one loop for Claude, OpenAI-compatible providers and Gemini, over a shared adapter; the turn logic is `runToolLoop` in `services/ToolLoop.ts`) takes the controller's signal as its 4th param; `runAgentMode` passes it.
 - `handleGenerateClick`'s catch treats `error.name === "AbortError"` as a graceful stop: partial `previewText` is rendered and saved to history.
 
 ### Scan-button context locking (`activeFileForChip`)
@@ -94,7 +94,7 @@ Chat, conversation titles, memory extraction and API-key checks for **every prov
 
 - OpenAI, Mistral (`https://api.mistral.ai/v1`), Ollama (`http://localhost:11434/v1`, models via `/api/tags`), LM Studio (`http://localhost:1234/v1`, models via `/v1/models`) and GPT4All (port 4891, non-streaming, always through `requestUrl`) use `OpenAICompatibleProvider` presets.
 - Claude uses `AnthropicProvider` (prompt caching and refusal fallbacks are deliberately off, see `createClaudeOrGeminiProvider`); Gemini uses `GoogleProvider`. Claude Code is separate (`claudeCodeMessage`, the Agent SDK).
-- Still on the SDKs directly: the agent loops (`AgentLoop.ts`, `ToolAdapters.ts`), OpenAI image generation, embeddings (`EmbeddingService`) and Whisper. `openai`, `@google/genai` and `@anthropic-ai/sdk` stay in `package.json` for those until they move.
+- The agent (`AgentLoop.run`) uses the same adapters through `runToolLoop`: one loop, with Claude's signed thinking blocks echoed back by the adapter. Still on the SDKs directly: OpenAI image generation, embeddings (`EmbeddingService`) and Whisper. `openai`, `@google/genai` and `@anthropic-ai/sdk` stay in `package.json` for those until they move.
 - Add provider behavior (a new model family's parameters, retries, error mapping) in the app's `packages/providers` and re-sync, not in the plugin's copy.
 
 ## Feature Systems — details in `.claude/rules/`

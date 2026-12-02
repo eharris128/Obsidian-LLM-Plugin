@@ -1,20 +1,18 @@
 /**
- * AgentLoop — streaming agentic loop for tool-calling providers.
+ * AgentLoop — the agent's tool-calling loop for Claude, OpenAI-compatible providers and Gemini.
  *
- * Both Anthropic and OpenAI-compatible paths stream text to the UI in real
- * time. Tool calls are detected inside the stream itself; when one arrives the
- * loop pauses, shows the permission card, executes the tool, then issues the
- * next streaming request — completely seamlessly from the user's perspective.
+ * It owns the tool registry, which tools the model may see, and the permission gate. The turn-by-turn
+ * loop itself is `runToolLoop` (services/ToolLoop.ts), which runs over a shared provider adapter:
+ * text streams to the UI as it arrives, and when the model asks for a tool the loop pauses, shows the
+ * permission card, runs the tool and sends the result back, seamlessly from the user's perspective.
  */
 
-import Anthropic from "@anthropic-ai/sdk";
-import { createAnthropicClient } from "services/AnthropicClientFactory";
-import OpenAI from "openai";
 import { App } from "obsidian";
 import { ChatParams, PermissionMode } from "Types/types";
-import { chatSamplingParams, claudeDefaultMaxTokens } from "utils/models";
+import { toChatRequest } from "services/ChatProviders";
 import { ObsidianToolRegistry } from "services/ObsidianToolRegistry";
-import { toAnthropicTools, toOpenAITools } from "services/ToolAdapters";
+import { runToolLoop, type ToolOutcome } from "services/ToolLoop";
+import type { Provider } from "vendor/providers";
 import { VaultIndexer } from "RAG/VaultIndexer";
 import { ChatHistory } from "services/ChatHistory";
 import { SearxngService } from "WebSearch/SearxngService";
@@ -109,332 +107,51 @@ export class AgentLoop {
 	}
 
 	// ---------------------------------------------------------------------------
-	// Anthropic (Claude models) — streaming
-	// ---------------------------------------------------------------------------
-
-	async runAnthropic(
-		params: ChatParams,
-		apiKey: string,
-		callbacks: AgentCallbacks,
-		signal?: AbortSignal
-	): Promise<string> {
-		const client = createAnthropicClient(apiKey);
-		const tools = toAnthropicTools(this.getFilteredTools());
-
-		type ClaudeMsg = { role: "user" | "assistant"; content: string | Anthropic.ContentBlockParam[] };
-		const messages: ClaudeMsg[] = params.messages
-			.filter((m) => m.role !== "system")
-			.map((m) => ({ role: m.role as "user" | "assistant", content: m.content }));
-
-		callbacks.onStart();
-		let fullText = "";
-		let firstCall = true;
-		const toolSummaries: string[] = [];
-		let toolCallCount = 0;
-		let totalInputTokens = 0;
-		let totalOutputTokens = 0;
-
-		while (true) {
-			if (signal?.aborted) break;
-			if (!firstCall) callbacks.onThinking();
-			firstCall = false;
-
-			// --- Streaming request ---
-			const stream = await client.messages.create({
-				model: params.model,
-				// Models that think by default spend output tokens on thinking, so the default is the
-				// model's output ceiling rather than a small fixed number.
-				max_tokens: params.tokens || claudeDefaultMaxTokens(params.model),
-				// No temperature: API version 2026-10-21 (sent by SDK 1.x) rejects it on every Claude model.
-				...(params.systemContext ? { system: params.systemContext } : {}),
-				tools,
-				messages,
-				stream: true,
-			});
-
-			// Block accumulators keyed by index
-			interface TextAcc { type: "text"; text: string }
-			interface ToolAcc { type: "tool_use"; id: string; name: string; inputJson: string }
-			// Thinking blocks must be sent back unchanged with the tool results of the same turn, or the
-			// next request is rejected. Models that think by default (Fable 5.x, Opus 5.x) always produce them.
-			interface ThinkingAcc { type: "thinking"; thinking: string; signature: string }
-			interface RedactedThinkingAcc { type: "redacted_thinking"; data: string }
-			const blocks = new Map<number, TextAcc | ToolAcc | ThinkingAcc | RedactedThinkingAcc>();
-			let stopReason: string | null = null;
-			let seenFirstChunk = false;
-
-			for await (const event of stream) {
-				if (signal?.aborted) break;
-				if (event.type === "content_block_start") {
-					const cb = event.content_block;
-					if (cb.type === "text") {
-						blocks.set(event.index, { type: "text", text: "" });
-					} else if (cb.type === "tool_use") {
-						blocks.set(event.index, {
-							type: "tool_use",
-							id: cb.id,
-							name: cb.name,
-							inputJson: "",
-						});
-					} else if (cb.type === "thinking") {
-						blocks.set(event.index, { type: "thinking", thinking: "", signature: "" });
-					} else if (cb.type === "redacted_thinking") {
-						blocks.set(event.index, { type: "redacted_thinking", data: cb.data });
-					}
-				} else if (event.type === "content_block_delta") {
-					const block = blocks.get(event.index);
-					const delta = event.delta;
-					if (block?.type === "text" && delta.type === "text_delta") {
-						if (!seenFirstChunk) seenFirstChunk = true;
-						block.text += delta.text;
-						fullText += delta.text;
-						callbacks.onChunk(delta.text);
-					} else if (block?.type === "tool_use" && delta.type === "input_json_delta") {
-						block.inputJson += delta.partial_json;
-					} else if (block?.type === "thinking" && delta.type === "thinking_delta") {
-						block.thinking += delta.thinking;
-					} else if (block?.type === "thinking" && delta.type === "signature_delta") {
-						block.signature = delta.signature;
-					}
-				} else if (event.type === "message_delta") {
-					stopReason = event.delta.stop_reason ?? null;
-					if (event.usage) {
-						totalOutputTokens += event.usage.output_tokens ?? 0;
-					}
-				} else if (event.type === "message_start") {
-					if (event.message?.usage) {
-						totalInputTokens += event.message.usage.input_tokens ?? 0;
-						totalOutputTokens += event.message.usage.output_tokens ?? 0;
-					}
-				}
-			}
-
-			callbacks.onUsage?.(totalInputTokens, totalOutputTokens);
-
-			// Build typed content array for the assistant turn
-			const assistantContent: Anthropic.ContentBlockParam[] = [];
-			for (const block of blocks.values()) {
-				if (block.type === "text") {
-					assistantContent.push({ type: "text", text: block.text });
-				} else if (block.type === "thinking") {
-					// A block without a signature can't be replayed (the API would reject it).
-					if (block.signature) {
-						assistantContent.push({ type: "thinking", thinking: block.thinking, signature: block.signature });
-					}
-				} else if (block.type === "redacted_thinking") {
-					assistantContent.push({ type: "redacted_thinking", data: block.data });
-				} else {
-					let input: Record<string, unknown> = {};
-					try { input = JSON.parse(block.inputJson || "{}"); } catch { /* ignore */ }
-					assistantContent.push({
-						type: "tool_use",
-						id: block.id,
-						name: block.name,
-						input,
-					});
-				}
-			}
-
-			if (stopReason !== "tool_use") break;
-			if (toolCallCount >= this.maxToolCalls) {
-				// Synthesize a stop notice so the user knows why the agent halted.
-				if (fullText === "") {
-					fullText = `Agent stopped after reaching the maximum of ${this.maxToolCalls} tool call(s). You can raise this limit in Settings → Tools.`;
-					callbacks.onChunk(fullText);
-				}
-				break;
-			}
-
-			// Execute tool calls and collect results
-			const toolResults: Anthropic.ToolResultBlockParam[] = [];
-			for (const block of blocks.values()) {
-				if (block.type !== "tool_use") continue;
-				let input: Record<string, unknown> = {};
-				try { input = JSON.parse(block.inputJson || "{}"); } catch { /* ignore */ }
-
-				callbacks.onToolStart?.(block.name, input);
-				let resultText: string;
-				if (!this.registry.isToolAvailable(block.name)) {
-					// Platform-unavailable tool (e.g. Node-backed on mobile): skip the
-					// permission card and surface the registry's error to the model.
-					const result = await this.registry.executeTool(block.name, input);
-					resultText = `Error: ${result.error}`;
-				} else if (await this.checkPermission(block.name, input)) {
-					const result = await this.registry.executeTool(block.name, input);
-					resultText = result.success ? (result.result ?? "Done.") : `Error: ${result.error}`;
-					if (result.success) callbacks.onToolResult?.(block.name, input, resultText);
-				} else {
-					resultText = "Action denied by user.";
-				}
-				toolSummaries.push(resultText);
-				toolResults.push({ type: "tool_result", tool_use_id: block.id, content: resultText });
-			}
-
-			messages.push({ role: "assistant", content: assistantContent });
-			messages.push({ role: "user", content: toolResults });
-			toolCallCount++;
-		}
-
-		// If the model never produced any text (e.g. it only called tools and
-		// stopped without a follow-up), synthesize a confirmation so the user
-		// always sees a response rather than an empty bubble.
-		if (fullText === "" && toolSummaries.length > 0) {
-			fullText = AgentLoop.synthesizeConfirmation(toolSummaries);
-			callbacks.onChunk(fullText);
-		}
-
-		return fullText;
-	}
-
-	// ---------------------------------------------------------------------------
-	// OpenAI-compatible (OpenAI, Ollama, Mistral) — streaming
-	// ---------------------------------------------------------------------------
-
-	async runOpenAICompatible(
-		params: ChatParams,
-		client: OpenAI,
-		callbacks: AgentCallbacks,
-		signal?: AbortSignal
-	): Promise<string> {
-		const tools = toOpenAITools(this.getFilteredTools());
-
-		const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] =
-			params.messages.map((m) => ({
-				role: m.role,
-				content: m.content,
-			}));
-
-		callbacks.onStart();
-		let fullText = "";
-		let firstCall = true;
-		const toolSummaries: string[] = [];
-		let toolCallCount = 0;
-
-		while (true) {
-			if (signal?.aborted) break;
-			if (!firstCall) callbacks.onThinking();
-			firstCall = false;
-
-			// --- Streaming request ---
-			const stream = await client.chat.completions.create({
-				model: params.model,
-				messages,
-				tools,
-				tool_choice: "auto",
-				...chatSamplingParams(params.model, params.tokens, params.temperature),
-				stream: true,
-			});
-
-			// Accumulate text and tool call deltas
-			let textContent = "";
-			// keyed by tool call index
-			const toolCallsAcc: Record<
-				number,
-				{ id: string; name: string; arguments: string }
-			> = {};
-			let finishReason: string | null = null;
-
-			for await (const chunk of stream) {
-				if (signal?.aborted) break;
-				const choice = chunk.choices[0];
-				if (!choice) continue;
-
-				// Text delta
-				const textDelta = choice.delta?.content;
-				if (textDelta) {
-					textContent += textDelta;
-					fullText += textDelta;
-					callbacks.onChunk(textDelta);
-				}
-
-				// Tool call deltas
-				const tcDeltas = choice.delta?.tool_calls;
-				if (tcDeltas) {
-					for (const tcd of tcDeltas) {
-						const idx = tcd.index;
-						if (!toolCallsAcc[idx]) {
-							toolCallsAcc[idx] = { id: "", name: "", arguments: "" };
-						}
-						if (tcd.id) toolCallsAcc[idx].id = tcd.id;
-						if (tcd.function?.name) toolCallsAcc[idx].name += tcd.function.name;
-						if (tcd.function?.arguments) toolCallsAcc[idx].arguments += tcd.function.arguments;
-					}
-				}
-
-				if (choice.finish_reason) finishReason = choice.finish_reason;
-			}
-
-			const toolCalls = Object.values(toolCallsAcc);
-			if (finishReason !== "tool_calls" || toolCalls.length === 0) break;
-			if (toolCallCount >= this.maxToolCalls) {
-				if (fullText === "") {
-					fullText = `Agent stopped after reaching the maximum of ${this.maxToolCalls} tool call(s). You can raise this limit in Settings → Tools.`;
-					callbacks.onChunk(fullText);
-				}
-				break;
-			}
-
-			// Build the assistant message (required before tool result messages)
-			const assistantMsg: OpenAI.Chat.Completions.ChatCompletionAssistantMessageParam = {
-				role: "assistant",
-				...(textContent ? { content: textContent } : { content: null }),
-				tool_calls: toolCalls.map((tc) => ({
-					id: tc.id,
-					type: "function" as const,
-					function: { name: tc.name, arguments: tc.arguments },
-				})),
-			};
-
-			// Execute tool calls
-			const toolResults: OpenAI.Chat.Completions.ChatCompletionToolMessageParam[] = [];
-			for (const tc of toolCalls) {
-				let input: Record<string, unknown> = {};
-				try { input = JSON.parse(tc.arguments); } catch { /* ignore */ }
-
-				let resultText: string;
-				if (!this.registry.isToolAvailable(tc.name)) {
-					// Platform-unavailable tool (e.g. Node-backed on mobile): skip the
-					// permission card and surface the registry's error to the model.
-					const result = await this.registry.executeTool(tc.name, input);
-					resultText = `Error: ${result.error}`;
-				} else if (await this.checkPermission(tc.name, input)) {
-					const result = await this.registry.executeTool(tc.name, input);
-					resultText = result.success ? (result.result ?? "Done.") : `Error: ${result.error}`;
-					if (result.success) callbacks.onToolResult?.(tc.name, input, resultText);
-				} else {
-					resultText = "Action denied by user.";
-				}
-				toolSummaries.push(resultText);
-				toolResults.push({ role: "tool", tool_call_id: tc.id, content: resultText });
-			}
-
-			messages.push(assistantMsg);
-			messages.push(...toolResults);
-			toolCallCount++;
-		}
-
-		// If the model never produced any text (e.g. it only called tools and
-		// stopped without a follow-up), synthesize a confirmation so the user
-		// always sees a response rather than an empty bubble.
-		if (fullText === "" && toolSummaries.length > 0) {
-			fullText = AgentLoop.synthesizeConfirmation(toolSummaries);
-			callbacks.onChunk(fullText);
-		}
-
-		return fullText;
-	}
-
-	// ---------------------------------------------------------------------------
-	// Helpers
+	// The loop
 	// ---------------------------------------------------------------------------
 
 	/**
-	 * Build a readable confirmation message from tool execution results.
-	 * Used when a model calls tools but produces no text of its own.
+	 * Runs the agent over a shared provider adapter (Claude, OpenAI-compatible or Gemini): streams the
+	 * model's text to the UI, runs the tools it asks for (after the permission check) and sends the
+	 * results back until it stops. `params` must already carry the system prompt the provider expects
+	 * (see `requestParams`). `defaultMaxTokens` is used when `params.tokens` is unset (Claude requires one,
+	 * and models that think by default need room for it).
 	 */
-	private static synthesizeConfirmation(summaries: string[]): string {
-		if (summaries.length === 1) return `Done — ${summaries[0].toLowerCase()}.`;
-		const lines = summaries.map((s) => `- ${s}`).join("\n");
-		return `Done — here's what I did:\n${lines}`;
+	async run(
+		params: ChatParams,
+		provider: Provider,
+		callbacks: AgentCallbacks,
+		signal?: AbortSignal,
+		defaultMaxTokens?: number,
+	): Promise<string> {
+		const request = toChatRequest(params);
+		if (!request.maxTokens && defaultMaxTokens) request.maxTokens = defaultMaxTokens;
+
+		return runToolLoop({
+			provider,
+			request,
+			tools: this.getFilteredTools().map((t) => ({ name: t.name, description: t.description, inputSchema: t.parameters })),
+			maxToolCalls: this.maxToolCalls,
+			callbacks,
+			signal,
+			execute: ({ name, input }) => this.executeCall(name, input, callbacks),
+		});
+	}
+
+	/** Permission check, then the tool; says what to tell the model. */
+	private async executeCall(name: string, input: Record<string, unknown>, callbacks: AgentCallbacks): Promise<ToolOutcome> {
+		if (!this.registry.isToolAvailable(name)) {
+			// Platform-unavailable tool (e.g. Node-backed on mobile): skip the permission card and
+			// surface the registry's error to the model.
+			const result = await this.registry.executeTool(name, input);
+			return { text: `Error: ${result.error}`, isError: true };
+		}
+		// A refusal is the user's choice, not a failure: it goes back as a plain result so the model doesn't retry it as an error.
+		if (!(await this.checkPermission(name, input))) return { text: "Action denied by user.", isError: false };
+		const result = await this.registry.executeTool(name, input);
+		if (!result.success) return { text: `Error: ${result.error}`, isError: true };
+		const text = result.result ?? "Done.";
+		callbacks.onToolResult?.(name, input, text);
+		return { text, isError: false };
 	}
 }

@@ -1287,6 +1287,45 @@ button.llm-scan-button:hover {
 	box-shadow: none;
 }
 
+/* Permission mode picker in the input toolbar */
+button.llm-permission-button {
+	border-radius: var(--button-radius);
+	box-shadow: none;
+	border: none;
+	height: auto;
+	line-height: 1;
+	padding: var(--size-4-1) var(--size-4-2);
+	display: inline-flex;
+	align-items: center;
+	gap: var(--size-4-1);
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+	background: transparent;
+	--icon-size: var(--icon-s);
+	flex-shrink: 0;
+	cursor: var(--cursor);
+}
+
+button.llm-permission-button:hover {
+	background-color: var(--background-modifier-hover);
+	color: var(--text-normal);
+	box-shadow: none;
+}
+
+button.llm-permission-button.is-bypass {
+	color: var(--text-error);
+}
+
+/* "Approve plan" row under a reply written in Plan mode */
+.llm-plan-approval {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-2);
+	margin-top: var(--size-4-2);
+	font-size: var(--font-ui-small);
+	color: var(--text-muted);
+}
+
 /* Active state */
 button.llm-scan-button.is-active {
 	color: var(--icon-color);

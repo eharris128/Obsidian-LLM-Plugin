@@ -5,6 +5,7 @@ import { AdapterWithBasePath, AppWithCommands } from "Types/obsidian-internals";
 import { VaultIndexer } from "RAG/VaultIndexer";
 import { ChatHistory } from "services/ChatHistory";
 import { SearxngService } from "WebSearch/SearxngService";
+import { isInsideFolder } from "services/PermissionGate";
 
 export interface NeutralToolDefinition {
 	name: string;
@@ -357,6 +358,30 @@ export class ObsidianToolRegistry {
 			return false;
 		}
 		return true;
+	}
+
+	/**
+	 * For the local-file tools, whether the path they were asked about is outside the vault (desktop).
+	 * Symlinks are followed, so a link inside the vault that leads out counts as outside. Other tools: false.
+	 */
+	isOutsideVault(toolName: string, input: Record<string, unknown>): boolean {
+		if (!Platform.isDesktop) return false;
+		const key = toolName === "read_local_file" ? "file_path" : toolName === "list_local_folder" ? "folder_path" : null;
+		if (!key) return false;
+		const target = input[key];
+		if (typeof target !== "string") return true;
+		const base = (this.app.vault.adapter as unknown as AdapterWithBasePath).basePath ?? "";
+		if (!base) return true;
+		// eslint-disable-next-line @typescript-eslint/no-require-imports -- Node builtin; desktop-only lazy require behind the Platform.isDesktop guard above
+		const fs = require("fs") as typeof import("fs");
+		const real = (p: string): string => {
+			try {
+				return fs.realpathSync(p);
+			} catch {
+				return p;
+			}
+		};
+		return !isInsideFolder(real(base), real(target));
 	}
 
 	getRisk(toolName: string): RiskTier {

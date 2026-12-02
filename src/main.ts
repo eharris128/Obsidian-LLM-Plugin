@@ -46,6 +46,7 @@ import { TAB_VIEW_TYPE, WidgetView } from "Plugin/Widget/Widget";
 import { CHATS_VIEW_TYPE, ChatsView } from "Plugin/ChatsView/ChatsView";
 import { CHAT_DETAILS_VIEW_TYPE, ChatDetailsView } from "Plugin/ChatDetailsView/ChatDetailsView";
 import SettingsView from "Settings/SettingsView";
+import { changedMeaning, normalizeMode } from "services/PermissionGate";
 import { migratePlaintextSecrets, resolveSecrets, storeCredential, withoutSecretValues, type CredentialField, type LinearWorkspace } from "services/Secrets";
 import { getApiKeyValidity } from "utils/utils";
 import { DISCOVERABLE_PROVIDERS, fetchProviderModels, registerDiscovered, type DiscoverableProvider, type DiscoveredModel } from "services/ModelDiscovery";
@@ -188,7 +189,7 @@ const defaultSettings = {
 		showModelLabel: false, // Show model/assistant name below each response
 	},
 	agentSettings: {
-		permissionMode: "ask" as import("./Types/types").PermissionMode,
+		permissionMode: "manual" as import("./Types/types").PermissionMode,
 	},
 };
 
@@ -1463,6 +1464,21 @@ export default class LLMPlugin extends Plugin {
 			// historyIndex is session-only — never restore from disk
 			this.settings.fabSettings.historyIndex = -1;
 			this.settings.widgetSettings.historyIndex = -1;
+
+			// Permission modes were renamed (ask → Manual, read-only → Plan, auto-approve → Accept edits).
+			let permissionMeaningChanged = false;
+			for (const view of ["modalSettings", "widgetSettings", "fabSettings"] as const) {
+				const saved = this.settings[view].agentSettings?.permissionMode as unknown;
+				if (changedMeaning(saved)) permissionMeaningChanged = true;
+				this.settings[view].agentSettings = { permissionMode: normalizeMode(saved) };
+			}
+			if (permissionMeaningChanged) {
+				new Notice(
+					"Agent permissions changed: \"Auto-approve\" is now \"Accept edits\" (note changes run, commands still ask) and \"Ask for everything\" is now \"Manual\". You can pick a mode for each chat above the message box.",
+					15000,
+				);
+				await this.saveSettings();
+			}
 
 			// run_shell_command requires explicit opt-in
 			if (!this.settings.toolSettings.shellCommandOptedIn) {

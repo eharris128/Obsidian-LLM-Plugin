@@ -10,6 +10,7 @@
 import { App } from "obsidian";
 import { ChatParams, PermissionMode } from "Types/types";
 import { toChatRequest } from "services/ChatProviders";
+import { decide, vaultPathViolation, type Verdict } from "services/PermissionGate";
 import { ObsidianToolRegistry } from "services/ObsidianToolRegistry";
 import { runToolLoop, type ToolOutcome } from "services/ToolLoop";
 import type { Provider } from "vendor/providers";
@@ -85,25 +86,15 @@ export class AgentLoop {
 	// Permission gate
 	// ---------------------------------------------------------------------------
 
-	private async checkPermission(
-		toolName: string,
-		input: Record<string, unknown>
-	): Promise<boolean> {
-		const risk = this.registry.getRisk(toolName);
-		const description = this.registry.getDescription(toolName);
-
-		switch (this.permissionMode) {
-			case "auto-approve":
-				return true;
-			case "read-only":
-				return risk === "safe";
-			case "ask-everything":
-				return this.showPermissionUI(toolName, description, input);
-			case "ask":
-			default:
-				if (risk === "safe") return true;
-				return this.showPermissionUI(toolName, description, input);
-		}
+	/** What to do with a call: the hard limits first (no mode turns them off), then the chat's mode. */
+	private verdictFor(toolName: string, input: Record<string, unknown>): Verdict {
+		const configDir = this.app.vault.configDir;
+		const violation = vaultPathViolation(input, configDir);
+		if (violation) return { action: "block", reason: violation };
+		return decide(this.permissionMode, {
+			risk: this.registry.getRisk(toolName),
+			outsideVault: this.registry.isOutsideVault(toolName, input),
+		});
 	}
 
 	// ---------------------------------------------------------------------------
@@ -138,7 +129,7 @@ export class AgentLoop {
 		});
 	}
 
-	/** Permission check, then the tool; says what to tell the model. */
+	/** Hard limits and the permission mode, then the tool; says what to tell the model. */
 	private async executeCall(name: string, input: Record<string, unknown>, callbacks: AgentCallbacks): Promise<ToolOutcome> {
 		if (!this.registry.isToolAvailable(name)) {
 			// Platform-unavailable tool (e.g. Node-backed on mobile): skip the permission card and
@@ -146,8 +137,13 @@ export class AgentLoop {
 			const result = await this.registry.executeTool(name, input);
 			return { text: `Error: ${result.error}`, isError: true };
 		}
-		// A refusal is the user's choice, not a failure: it goes back as a plain result so the model doesn't retry it as an error.
-		if (!(await this.checkPermission(name, input))) return { text: "Action denied by user.", isError: false };
+		const verdict = this.verdictFor(name, input);
+		if (verdict.action === "block") return { text: `Blocked: ${verdict.reason}`, isError: true };
+		if (verdict.action === "refuse") return { text: verdict.reason, isError: false };
+		if (verdict.action === "ask" && !(await this.showPermissionUI(name, this.registry.getDescription(name), input))) {
+			// A refusal is the user's choice, not a failure: it goes back as a plain result so the model doesn't retry it as an error.
+			return { text: "Action denied by user.", isError: false };
+		}
 		const result = await this.registry.executeTool(name, input);
 		if (!result.success) return { text: `Error: ${result.error}`, isError: true };
 		const text = result.result ?? "Done.";

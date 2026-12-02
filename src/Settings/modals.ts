@@ -112,3 +112,35 @@ export class ShellCommandWarningModal extends Modal {
 		this.contentEl.empty();
 	}
 }
+
+/** Asks before a chat goes into Bypass mode, where the agent changes the vault and runs commands without asking. */
+export class BypassWarningModal extends Modal {
+	constructor(app: App, private readonly onConfirm: () => void | Promise<void>) {
+		super(app);
+	}
+
+	onOpen() {
+		const { contentEl } = this;
+		contentEl.createEl("h2", { text: "⚠ Turn on Bypass for this chat?" });
+		contentEl.createEl("p", {
+			text: "In Bypass mode nothing asks first: the agent can create, change and delete notes, and run commands if you enabled the shell tool, without showing you a card.",
+		});
+		contentEl.createEl("p", {
+			cls: "llm-shell-warning-note",
+			text: "The hard limits still apply (the vault's settings folder and anything outside the vault stay off limits). Bypass lasts for this chat until you switch mode or close it.",
+		});
+		const btnRow = contentEl.createDiv({ cls: "llm-shell-warning-buttons" });
+		new ButtonComponent(btnRow).setButtonText("Cancel").onClick(() => this.close());
+		new ButtonComponent(btnRow)
+			.setButtonText("Turn on Bypass")
+			.setDestructive()
+			.onClick(() => {
+				this.close();
+				void this.onConfirm();
+			});
+	}
+
+	onClose() {
+		this.contentEl.empty();
+	}
+}

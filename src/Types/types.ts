@@ -90,12 +90,15 @@ export type Model = {
 
 export type ViewType = "modal" | "widget" | "floating-action-button";
 
-/** Controls when the agent asks for permission before executing a tool. */
+/**
+ * Controls when the agent asks before using a tool (set per chat; see services/PermissionGate.ts).
+ * Older versions saved "ask", "auto-approve", "ask-everything" and "read-only"; `normalizeMode` converts them.
+ */
 export type PermissionMode =
-	| "ask"           // Auto-approve safe (read-only) tools; ask for write/danger
-	| "auto-approve"  // Never ask — execute all tools automatically
-	| "ask-everything"// Always ask, even for read-only tools
-	| "read-only";    // Only allow safe tools; silently deny write/danger
+	| "manual"        // Reads run; changes and commands ask first
+	| "accept-edits"  // Reads and note changes run; commands ask first
+	| "plan"          // Reads run; changes and commands are refused
+	| "bypass";       // Nothing asks first (chosen per chat, never saved)
 
 /** Risk level assigned to each tool in ObsidianToolRegistry. */
 export type RiskTier = "safe" | "write" | "danger";

@@ -13,8 +13,11 @@
  * (Tier 3 — no tool support — is handled upstream by supportsAgentMode().)
  */
 
-/** Provider constants (must match the values used in ChatContainer). */
-const TIER1_PROVIDERS = new Set(["claude", "openai", "mistral", "gemini"]);
+import type { PermissionMode } from "Types/types";
+import { claude, gemini, mistral, openAI } from "utils/constants";
+
+/** Provider constants (the same values ChatContainer uses; "openAI" is spelled with a capital A). */
+const TIER1_PROVIDERS = new Set([claude, openAI, mistral, gemini]);
 
 /**
  * Ollama / lmStudio model name substrings that are known to support
@@ -64,18 +67,12 @@ export function getToolTier(modelType: string, model: string): ToolTier {
 }
 
 /**
- * Given the user's configured permissionMode, return the effective mode to use
- * for a model at the given tier.
+ * Given the chat's permission mode, return the effective mode to use for a model at the given tier.
  *
- * Tier 2 models must never auto-approve write tools — downgrade "auto-approve"
- * to "ask" so the user always sees a confirmation dialog for vault writes.
+ * Tier 2 models must never run vault writes without asking, so Accept edits and Bypass both become
+ * Manual: the user always sees a confirmation dialog.
  */
-export function effectivePermissionMode(
-	configured: string,
-	tier: ToolTier
-): string {
-	if (tier === "tier2" && configured === "auto-approve") {
-		return "ask";
-	}
-	return configured;
+export function effectivePermissionMode(mode: PermissionMode, tier: ToolTier): PermissionMode {
+	if (tier === "tier2" && (mode === "accept-edits" || mode === "bypass")) return "manual";
+	return mode;
 }

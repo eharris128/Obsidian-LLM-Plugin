@@ -327,7 +327,7 @@ export function getViewInfo(
 			maxContextTokensPercent: 0,
 			showModelLabel: true,
 		},
-		agentSettings: { permissionMode: "ask" },
+		agentSettings: { permissionMode: "manual" },
 	};
 }
 

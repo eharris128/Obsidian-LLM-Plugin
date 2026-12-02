@@ -1,6 +1,6 @@
 import LLMPlugin from "main";
 import { logger } from "./logger";
-import { Editor, Platform, requestUrl, RequestUrlParam } from "obsidian";
+import { Editor, Platform, requestUrl } from "obsidian";
 import OpenAI from "openai";
 import { createAnthropicClient } from "services/AnthropicClientFactory";
 import {
@@ -20,6 +20,8 @@ import {
 import type { CanUseTool } from "@anthropic-ai/claude-agent-sdk";
 import { ensureClaudeCodeExecutable } from "services/ClaudeAgentSDKInstaller";
 import { models, modelNames, chatSamplingParams } from "utils/models";
+import { createOpenAICompatibleProvider } from "services/ChatProviders";
+import { createProviderFetch } from "services/providerTransport";
 import {
 	ChatParams,
 	ImageParams,
@@ -87,22 +89,6 @@ export function upperCaseFirst(input: string): string {
 	return input.charAt(0).toUpperCase() + input.slice(1);
 }
 
-export async function messageGPT4AllServer(params: ChatParams, url: string) {
-	const body: Record<string, unknown> = {
-		model: params.model,
-		messages: params.messages,
-		temperature: params.temperature,
-	};
-	if (params.tokens) body.max_tokens = params.tokens;
-	const request = {
-		url: `http://localhost:4891${url}`,
-		method: "POST",
-		body: JSON.stringify(body),
-	} as RequestUrlParam;
-	const response = await requestUrl(request).then((res) => res.json);
-	return response.choices[0].message;
-}
-
 export async function fetchOllamaContextWindows(
 	host: string,
 	modelNames: string[]
@@ -149,74 +135,17 @@ export async function fetchLMStudioModels(host: string): Promise<string[]> {
 	return (response.data || []).map((m: { id: string }) => m.id);
 }
 
-export async function ollamaMessage(params: ChatParams, host: string) {
-	const openai = new OpenAI({
-		apiKey: "ollama",
-		baseURL: `${host}/v1`,
-		dangerouslyAllowBrowser: true,
-		timeout: 30000,
-	});
-
-	const { model, messages, tokens, temperature } = params;
-	const stream = await openai.chat.completions.create({
-		model,
-		messages,
-		...(tokens ? { max_tokens: tokens } : {}),
-		temperature,
-		stream: true,
-	});
-
-	return stream;
-}
-
-export async function mistralMessage(params: ChatParams, mistralAPIKey: string) {
-	const openai = new OpenAI({
-		apiKey: mistralAPIKey,
-		baseURL: "https://api.mistral.ai/v1",
-		dangerouslyAllowBrowser: true,
-		fetch: (url, init) => {
-			if (init?.headers) {
-				if (init.headers instanceof Headers) {
-					const keysToDelete: string[] = [];
-					init.headers.forEach((_v, k) => {
-						if (k.toLowerCase().startsWith("x-stainless-")) {
-							keysToDelete.push(k);
-						}
-					});
-					keysToDelete.forEach(k => (init.headers as Headers).delete(k));
-				} else if (typeof init.headers === "object") {
-					for (const key of Object.keys(init.headers)) {
-						if (key.toLowerCase().startsWith("x-stainless-")) {
-							delete (init.headers as Record<string, string>)[key];
-						}
-					}
-				}
-			}
-			return window.fetch(url, init);
-		},
-	});
-
-	const { model, messages, tokens, temperature } = params;
-	const stream = await openai.chat.completions.create({
-		model,
-		messages,
-		...(tokens ? { max_tokens: tokens } : {}),
-		temperature,
-		stream: true,
-	});
-
-	return stream;
-}
-
 export async function getApiKeyValidity(providerKeyPair: ProviderKeyPair) {
 	try {
 		const { key, provider } = providerKeyPair;
 		if (provider === openAI) {
-			const openaiClient = new OpenAI({
-				apiKey: key,
-				dangerouslyAllowBrowser: true,
-			});
-			await openaiClient.models.list();
+			// A refused key throws a ProviderError with the HTTP status (401), handled below.
+			const openAIProvider = createOpenAICompatibleProvider(
+				openAI,
+				{ openAIAPIKey: key, mistralAPIKey: "", ollamaHost: "", lmStudioHost: "" },
+				createProviderFetch(),
+			);
+			await openAIProvider.listModels();
 			return { provider, valid: true };
 		} else if (provider === claude) {
 			const client = createAnthropicClient(key);

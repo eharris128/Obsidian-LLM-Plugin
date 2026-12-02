@@ -1,6 +1,7 @@
 import { Notice } from "obsidian";
 import { getErrorMessage, getErrorStatus } from "utils/errorUtils";
 import { ClaudeCodeSetupError } from "services/ClaudeCodeLocator";
+import { ProviderError } from "vendor/providers";
 
 export function settingsErrorHandling(params: Record<string, unknown>) {
     const settings = Object.keys(params)
@@ -43,13 +44,15 @@ export function errorMessages(error: unknown, params?: object) {
         new Notice(message, 8000);
     }
 
-    if(message === "GPT4All streaming") {
-        new Notice("GPT4All is already working on another request. Please wait until that request is done to submit another prompt.")
-    }
-
     // Claude Code isn't installed, is too old, or the location in settings is wrong: the message says what to do.
     if (error instanceof ClaudeCodeSetupError) {
         new Notice(error.message, 12000);
+    }
+
+    // An error from a shared provider adapter already says what went wrong ("Couldn't reach ollama: …",
+    // "ollama didn't start answering within 60 seconds"). The statuses handled below have their own notices.
+    if (error instanceof ProviderError && status !== 401 && status !== 402 && status !== 429) {
+        new Notice(message, 8000);
     }
 
     if (status === 429 || message.includes("Rate limit exceeded")) {

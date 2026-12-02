@@ -1,9 +1,9 @@
-import LLMPlugin from "main";
-import { Notice, Platform, requestUrl, Setting, SettingDefinitionItem, SettingGroupItem, TextComponent } from "obsidian";
+import { Notice, Platform, requestUrl, Setting, SettingDefinitionItem, SettingGroupItem } from "obsidian";
 import type { SettingsContext } from "Settings/bindings";
 import { AdapterWithBasePath } from "Types/obsidian-internals";
 import { getClaudeCodeStatus, type ClaudeCodeStatus } from "services/ClaudeAgentSDKInstaller";
 import { CLAUDE_CODE_INSTALL_URL, MIN_CLAUDE_CODE_VERSION } from "services/ClaudeCodeLocator";
+import { setSecretName, storeCredential, type CredentialField } from "services/Secrets";
 import { getErrorMessage } from "utils/errorUtils";
 import { GPT4All } from "utils/constants";
 import { buildLMStudioModels, buildOllamaModels, modelNames, models } from "utils/models";
@@ -14,7 +14,7 @@ type APIKeyType = "claude" | "gemini" | "openai" | "mistral";
 interface APIKeyConfig {
 	name: string;
 	desc: string;
-	key: keyof LLMPlugin["settings"];
+	key: Exclude<CredentialField, "claudeCodeOAuthToken">;
 	generateUrl: string;
 }
 
@@ -45,31 +45,36 @@ const API_KEYS: Record<APIKeyType, APIKeyConfig> = {
 	},
 };
 
-/** Password input + "Generate" link button. `text` is a render row: control types have no password mode. */
-function apiKeyRow(ctx: SettingsContext, config: APIKeyConfig): SettingGroupItem {
+/**
+ * Points a setting at a secret in Obsidian's secret storage. What the plugin saves is the secret's
+ * name; the key itself is never written to data.json (see services/Secrets.ts).
+ */
+function bindSecretName(ctx: SettingsContext, field: CredentialField): string {
 	const { plugin } = ctx;
+	return ctx.bindings.bind<string>(
+		`secret.${field}`,
+		() => plugin.settings.secretNames[field] ?? "",
+		async (name) => {
+			setSecretName(plugin.settings, plugin.app.secretStorage, field, name);
+			plugin.refreshSecrets(); // also restarts services that hold a copy of the key
+			await plugin.saveSettings();
+			// Refresh the empty-state setup hint, and rows that list usable models (the agent's default model).
+			plugin.refreshAllEmptyStates();
+			ctx.emitKeysChanged();
+		},
+	);
+}
+
+/** A key picked from Obsidian's secret storage, with a link to where the key is made. */
+function apiKeyRow(ctx: SettingsContext, config: APIKeyConfig): SettingGroupItem {
 	return {
 		name: config.name,
-		desc: config.desc,
-		render: (setting) => {
-			setting
-				.addText((text) => {
-					text.inputEl.type = "password";
-					text.setValue(plugin.settings[config.key] as string);
-					text.onChange((value) => {
-						(plugin.settings[config.key] as string) = value;
-						void plugin.saveSettings();
-						// Refresh the empty-state setup hint live as the key is typed/cleared.
-						plugin.refreshAllEmptyStates();
-						// Rows that list usable models (the Obsidian Agent's default model) refresh in place.
-						ctx.emitKeysChanged();
-					});
-				})
-				.addButton((button) => {
-					button.setButtonText("Generate");
-					button.onClick(() => window.open(config.generateUrl));
-				});
-		},
+		desc: createFragment((frag) => {
+			frag.appendText(`${config.desc} `);
+			frag.createEl("a", { text: "Get a key", href: config.generateUrl });
+			frag.appendText(". Keys are kept in Obsidian's secret storage on this device, not in the plugin's data file.");
+		}),
+		control: { type: "secret", key: bindSecretName(ctx, config.key) },
 	};
 }
 
@@ -210,40 +215,37 @@ export function anthropicItems(ctx: SettingsContext): SettingDefinitionItem[] {
 			items: [
 				{
 					name: "Claude Code OAuth token",
-					desc: "OAuth token for authenticating with Claude Code (CLAUDE_CODE_OAUTH_TOKEN).",
+					desc: "OAuth token for authenticating with Claude Code (CLAUDE_CODE_OAUTH_TOKEN). Optional when Claude Code is installed and signed in on this computer. Kept in Obsidian's secret storage.",
+					control: { type: "secret", key: bindSecretName(ctx, "claudeCodeOAuthToken") },
+				},
+				{
+					name: "Sync token from macOS Keychain",
+					desc: "Read the token Claude Code saved in the macOS Keychain (requires Claude Code to be installed and signed in), and keep it in the secret storage.",
+					visible: () => Platform.isMacOS,
 					render: (setting) => {
-						let tokenText: TextComponent | null = null;
-						setting
-							.addText((text) => {
-								tokenText = text;
-								text.inputEl.type = "password";
-								text.setValue(plugin.settings.claudeCodeOAuthToken);
-								text.onChange((value) => {
-									plugin.settings.claudeCodeOAuthToken = value;
-									void plugin.saveSettings();
-								});
-							})
-							.addButton((btn) => {
-								btn.setButtonText("Sync from Keychain").setTooltip(
-									"Read token from macOS Keychain (requires Claude Code desktop app to be installed and authenticated)",
-								);
-								btn.onClick(async () => {
-									btn.setDisabled(true).setButtonText("Syncing…");
-									const token = await plugin.readClaudeCodeTokenFromKeychain();
-									btn.setDisabled(false).setButtonText("Sync from Keychain");
-									if (token) {
-										plugin.settings.claudeCodeOAuthToken = token;
+						setting.addButton((btn) => {
+							btn.setButtonText("Sync from Keychain");
+							btn.onClick(async () => {
+								btn.setDisabled(true).setButtonText("Syncing…");
+								const token = await plugin.readClaudeCodeTokenFromKeychain();
+								btn.setDisabled(false).setButtonText("Sync from Keychain");
+								if (token) {
+									try {
+										const id = storeCredential(plugin.settings, plugin.app.secretStorage, "claudeCodeOAuthToken", token);
 										await plugin.saveSettings();
-										tokenText?.setValue(token);
-										new Notice("✓ Claude Code token synced from Keychain.");
-									} else {
-										new Notice(
-											"Could not read token from Keychain. Make sure Claude Code is installed and you've run `claude` to authenticate.",
-											8000,
-										);
+										new Notice(`✓ Claude Code token synced from Keychain and saved as the secret "${id}".`);
+										ctx.update(); // show the secret the token now points at
+									} catch (error) {
+										new Notice(`Could not save the token to Obsidian's secret storage: ${getErrorMessage(error)}`, 8000);
 									}
-								});
+								} else {
+									new Notice(
+										"Could not read token from Keychain. Make sure Claude Code is installed and you've run `claude` to authenticate.",
+										8000,
+									);
+								}
 							});
+						});
 					},
 				},
 				testRow("Test OAuth token", "Verify your Claude Code OAuth token is valid.", async () => {

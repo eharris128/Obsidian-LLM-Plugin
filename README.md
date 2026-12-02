@@ -19,7 +19,7 @@ The Large Language Models (LLMs) Plugin gives Obsidian users access to LLMs thro
 Download the plugin via the community plugin browser.
 
 **Using models from cloud-based providers:**
-1. In the plugin settings menu, enter an API key from one of the supported model providers
+1. In the plugin settings menu, under Model providers, choose a secret for an API key from one of the supported model providers, or add a new one (the key is kept in Obsidian's secret storage on this device, not in the plugin's data file)
 2. To interact with models, open one of the chat views using the newly added commands (see Commands section below) 
 
 **Using models locally (GPT4All):**

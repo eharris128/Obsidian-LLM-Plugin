@@ -64,7 +64,7 @@ import {
 	setHistoryFilePath,
 } from "utils/utils";
 import { getErrorMessage, getErrorName } from "utils/errorUtils";
-import { completeText, createOpenAICompatibleProvider, isOpenAICompatibleType, streamReply } from "services/ChatProviders";
+import { completeText, consumeReply, createOpenAICompatibleProvider, isOpenAICompatibleType, streamReply } from "services/ChatProviders";
 import { createProviderFetch } from "services/providerTransport";
 import {
 	AdapterWithBasePath,
@@ -783,22 +783,26 @@ export class ChatContainer extends Component {
 		);
 		const signal = this._abortController?.signal;
 		let firstChunk = true;
-		for await (const event of streamReply(provider, params, signal)) {
-			if (signal?.aborted) break;
-			if (event.type === "usage") {
-				this.lastTokenUsage = { inputTokens: event.usage.inputTokens, outputTokens: event.usage.outputTokens };
-			} else if (event.type === "text") {
-				if (firstChunk && event.text) {
-					this.streamingDiv.empty();
-					firstChunk = false;
-				}
-				this.previewText += event.text;
-				if (!firstChunk) {
-					this.streamingDiv.textContent = this.previewText;
-					this.historyMessages.scroll(0, 9999);
-				}
-			}
-		}
+		await consumeReply(
+			streamReply(provider, params, { signal }),
+			{
+				usage: (usage) => {
+					this.lastTokenUsage = usage;
+				},
+				text: (text) => {
+					if (firstChunk && text) {
+						this.streamingDiv.empty();
+						firstChunk = false;
+					}
+					this.previewText += text;
+					if (!firstChunk) {
+						this.streamingDiv.textContent = this.previewText;
+						this.historyMessages.scroll(0, 9999);
+					}
+				},
+			},
+			signal,
+		);
 		this.streamingDiv.empty();
 		await this.renderMarkdown(this.previewText, this.streamingDiv);
 		this.messageStore.addMessage({
@@ -1509,7 +1513,6 @@ export class ChatContainer extends Component {
 				return;
 			}
 			this.exitStopMode(sendButton);
-			this.plugin.settings.GPT4AllStreaming = false;
 			this.prompt = "";
 			this.pendingRagSources = [];
 			this.pendingWebSources = [];

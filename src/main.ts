@@ -92,7 +92,6 @@ export interface LLMPluginSettings {
 	geminiAPIKey: string;
 	mistralAPIKey: string;
 	openAIAPIKey: string;
-	GPT4AllStreaming: boolean;
 	showFAB: boolean;
 	showRibbonIcon: boolean;
 	showAssistantLogo: boolean;
@@ -217,7 +216,6 @@ export const DEFAULT_SETTINGS: LLMPluginSettings = {
 	secretNames: {},
 	linearWorkspaces: [],
 	geminiAPIKey: "",
-	GPT4AllStreaming: false,
 	//this setting determines whether or not fab is shown by default
 	showFAB: false,
 	showRibbonIcon: false,

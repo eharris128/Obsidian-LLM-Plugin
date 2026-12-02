@@ -82,3 +82,8 @@ export function windowFetchLike(fetchFn: WindowFetch): FetchLike {
 			...(init.signal ? { signal: init.signal as AbortSignal } : {}),
 		});
 }
+
+/** Which transport a provider call uses: the page's `fetch` (streams) or `requestUrl` (no CORS, whole reply at once). */
+export function chooseTransport(options: { isDesktop: boolean; noCors?: boolean }): "window" | "requestUrl" {
+	return options.isDesktop && !options.noCors ? "window" : "requestUrl";
+}

@@ -1,6 +1,6 @@
 import { Platform, requestUrl } from "obsidian";
 import type { FetchLike } from "vendor/providers";
-import { requestUrlFetch, windowFetchLike } from "services/ProviderFetch";
+import { chooseTransport, requestUrlFetch, windowFetchLike } from "services/ProviderFetch";
 
 /**
  * The `fetch` to give a shared provider adapter: the page's own on desktop (replies stream), and
@@ -10,6 +10,8 @@ import { requestUrlFetch, windowFetchLike } from "services/ProviderFetch";
  * CORS preflight (GPT4All's, which the plugin has always reached through `requestUrl`).
  */
 export function createProviderFetch(options: { noCors?: boolean } = {}): FetchLike {
-	if (Platform.isDesktop && !options.noCors) return windowFetchLike((url, init) => window.fetch(url, init));
+	if (chooseTransport({ isDesktop: Platform.isDesktop, noCors: options.noCors }) === "window") {
+		return windowFetchLike((url, init) => window.fetch(url, init));
+	}
 	return requestUrlFetch((request) => requestUrl(request));
 }

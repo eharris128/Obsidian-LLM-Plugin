@@ -61,12 +61,17 @@ describe("agent permission modes", function () {
 			const plan = Array.from(activeDocument.querySelectorAll<HTMLElement>(".menu .menu-item")).find((e) => /^Plan/.test(e.textContent ?? ""));
 			plan?.click();
 			await wait(300);
-			return { count: leaves.length, before, after: buttons.map(label), items };
+			const afterPlan = buttons.map(label);
+			// Showing a different conversation in the tab puts it back in the starting mode.
+			(leaves[0].view as unknown as { chatContainer: { resetMessages(): void } }).chatContainer.resetMessages();
+			await wait(200);
+			return { count: leaves.length, before, after: afterPlan, afterSwitch: buttons.map(label), items };
 		}, TAB_VIEW_TYPE);
 
 		expect(result.count).toBe(2);
 		expect(result.before).toEqual(["Manual", "Manual"]);
 		expect(result.items.map((t) => t.split(":")[0])).toEqual(["Manual", "Accept edits", "Plan", "Bypass"]);
 		expect(result.after).toEqual(["Plan", "Manual"]);
+		expect(result.afterSwitch).toEqual(["Manual", "Manual"]);
 	});
 });

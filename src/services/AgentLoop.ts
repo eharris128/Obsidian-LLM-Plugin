@@ -10,7 +10,7 @@
 import { App } from "obsidian";
 import { ChatParams, PermissionMode } from "Types/types";
 import { toChatRequest } from "services/ChatProviders";
-import { decide, vaultPathViolation, type Verdict } from "services/PermissionGate";
+import { verdictForCall, type Verdict } from "services/PermissionGate";
 import { ObsidianToolRegistry } from "services/ObsidianToolRegistry";
 import { runToolLoop, type ToolOutcome } from "services/ToolLoop";
 import type { Provider } from "vendor/providers";
@@ -88,12 +88,11 @@ export class AgentLoop {
 
 	/** What to do with a call: the hard limits first (no mode turns them off), then the chat's mode. */
 	private verdictFor(toolName: string, input: Record<string, unknown>): Verdict {
-		const configDir = this.app.vault.configDir;
-		const violation = vaultPathViolation(input, configDir);
-		if (violation) return { action: "block", reason: violation };
-		return decide(this.permissionMode, {
+		return verdictForCall(this.permissionMode, {
 			risk: this.registry.getRisk(toolName),
 			outsideVault: this.registry.isOutsideVault(toolName, input),
+			input,
+			configDir: this.app.vault.configDir,
 		});
 	}
 

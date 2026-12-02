@@ -381,7 +381,7 @@ export class ObsidianToolRegistry {
 				return p;
 			}
 		};
-		return !isInsideFolder(real(base), real(target));
+		return !isInsideFolder(real(base), real(target), !Platform.isLinux);
 	}
 
 	getRisk(toolName: string): RiskTier {

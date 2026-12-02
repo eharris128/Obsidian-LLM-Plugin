@@ -262,6 +262,8 @@ export class ChatContainer extends Component {
 	 */
 	private switchToStore(store: MessageStore): void {
 		if (store === this.messageStore) return;
+		// A different conversation never inherits the mode (above all Bypass) of the one before it.
+		this.resetPermissionMode();
 		this.messageStore.unsubscribe(this.boundUpdateMessages);
 		this.messageStore = store;
 		this.messageStore.subscribe(this.boundUpdateMessages);
@@ -698,6 +700,7 @@ export class ChatContainer extends Component {
 	}
 
 	async handleGenerateClick(header: Header, sendButton: ButtonComponent) {
+		this.planReplyPending = false;
 		header.disableButtons();
 		this.enterStopMode(sendButton);
 		const {
@@ -1535,6 +1538,14 @@ export class ChatContainer extends Component {
 		if (this.permissionMode) return this.permissionMode;
 		const settingType = getSettingType(this.viewType);
 		return normalizeMode(this.plugin.settings[settingType].agentSettings?.permissionMode);
+	}
+
+	/** Back to the starting mode: called when a different chat is shown in this view. */
+	resetPermissionMode() {
+		this.permissionMode = null;
+		this.modeBeforePlan = null;
+		this.planReplyPending = false;
+		this.updatePermissionButton();
 	}
 
 	private setPermissionMode(mode: PermissionMode) {
@@ -3433,10 +3444,17 @@ export class ChatContainer extends Component {
 		});
 
 		this.sendMessage = (text: string) => {
+			// Keep what the user was typing: the message goes out, then the draft comes back.
+			const draft = promptField.getValue();
 			promptField.setValue(text);
 			this.prompt = text;
 			updateSendButton(text);
 			sendButton.buttonEl.click();
+			if (draft) {
+				promptField.setValue(draft);
+				syncMirror(draft);
+				updateSendButton(draft);
+			}
 		};
 
 		// Slash command menu — use a direct input listener so it fires on every
@@ -4220,6 +4238,7 @@ export class ChatContainer extends Component {
 	 */
 	syncModelDropdown() {
 		if (!this.modelDropdown) return;
+		this.updatePermissionButton();
 		const activeAssistantId = this.plugin.settings.assistantSettings?.activeAssistantId;
 		if (this.isObsidianAgent && this.plugin.settings.obsidianAgentSettings?.enabled) {
 			this.modelDropdown.selectEl.value = "agent:obsidian";
@@ -4766,10 +4785,7 @@ export class ChatContainer extends Component {
 
 		this.historyMessages.empty();
 		this.claudeCodeSessionId = null;
-		this.permissionMode = null;
-		this.modeBeforePlan = null;
-		this.planReplyPending = false;
-		this.updatePermissionButton();
+		this.resetPermissionMode();
 		this.pendingToolCalls = [];
 		this.pendingWebSources = [];
 		this.allToolCallsByTurn = new Map();

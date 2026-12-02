@@ -70,20 +70,33 @@ const ABSOLUTE = /^([/\\]|[A-Za-z]:[\\/])/;
  */
 export function vaultPathViolation(input: Record<string, unknown>, configDir: string): string | null {
 	const config = configDir.replace(/^[/\\]+|[/\\]+$/g, "").toLowerCase();
+	// Windows also reaches a folder as `name.` or `name ` (trailing dots and spaces are dropped) and by its
+	// 8.3 short name (`OBSIDI~1`): the first six letters of the name, then ~ and a number.
+	const shortName = new RegExp(`^${config.replace(/^\./, "").slice(0, 6).replace(/[^a-z0-9]/g, "")}~\\d+$`);
 	for (const key of VAULT_PATH_KEYS) {
 		const value = input[key];
 		if (typeof value !== "string" || value === "") continue;
 		if (ABSOLUTE.test(value)) return `"${value}" is outside the vault. Use a path relative to the vault root.`;
-		const segments = value.split(/[/\\]+/).filter((s) => s !== "" && s !== ".");
+		const segments = value
+			.split(/[/\\]+/)
+			.filter((s) => s !== "" && s !== ".")
+			.map((s) => (/^\.+$/.test(s) ? s : s.replace(/[. ]+$/, "")));
 		if (segments.includes("..")) return `"${value}" leaves the vault ("..").`;
-		if (segments[0]?.toLowerCase() === config) return `"${value}" is in the vault's settings folder, which the agent never reads or changes.`;
+		const first = segments[0]?.toLowerCase() ?? "";
+		if (first === config || (config !== "" && shortName.test(first))) return `"${value}" is in the vault's settings folder, which the agent never reads or changes.`;
 	}
 	return null;
 }
 
-/** Whether `target` is `root` or inside it. Both must already be absolute and resolved. */
-export function isInsideFolder(root: string, target: string): boolean {
-	const normalize = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+/**
+ * Whether `target` is `root` or inside it. Both must already be absolute and resolved. Names are compared
+ * ignoring case on Windows and macOS (their file systems do), exactly on Linux.
+ */
+export function isInsideFolder(root: string, target: string, ignoreCase = true): boolean {
+	const normalize = (p: string) => {
+		const slashed = p.replace(/\\/g, "/").replace(/\/+$/, "");
+		return ignoreCase ? slashed.toLowerCase() : slashed;
+	};
 	const r = normalize(root);
 	const t = normalize(target);
 	return t === r || t.startsWith(`${r}/`);
@@ -116,4 +129,17 @@ export function decide(mode: PermissionMode, call: CallFacts): Verdict {
 	}
 	if (call.risk === "write" && mode === "accept-edits") return { action: "run" };
 	return { action: "ask" };
+}
+
+/**
+ * The whole decision for one tool call: the hard limits first (they hold in every mode, Bypass included),
+ * then the mode. `input` is what the model sent; `risk` and `outsideVault` come from the tool registry.
+ */
+export function verdictForCall(
+	mode: PermissionMode,
+	call: { risk: RiskTier; outsideVault: boolean; input: Record<string, unknown>; configDir: string },
+): Verdict {
+	const violation = vaultPathViolation(call.input, call.configDir);
+	if (violation) return { action: "block", reason: violation };
+	return decide(mode, { risk: call.risk, outsideVault: call.outsideVault });
 }

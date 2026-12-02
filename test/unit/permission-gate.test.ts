@@ -8,6 +8,7 @@ import {
 	isInsideFolder,
 	normalizeMode,
 	vaultPathViolation,
+	verdictForCall,
 } from "../../src/services/PermissionGate";
 
 test("each mode decides each kind of call as the app's table says", () => {
@@ -100,4 +101,33 @@ test("tier 2 models never run edits unasked; OpenAI is tier 1", () => {
 	for (const provider of ["claude", "openAI", "mistral", "gemini"]) assert.equal(getToolTier(provider, "any-model"), "tier1", provider);
 	assert.equal(getToolTier("ollama", "unknown-model"), "tier2");
 	assert.equal(getToolTier("ollama", "qwen2.5:14b"), "tier1");
+});
+
+test("hard limits come first in every mode, Bypass included; otherwise the mode decides", () => {
+	const base = { risk: "write" as const, outsideVault: false, configDir: ".obsidian" };
+	for (const mode of PERMISSION_MODES) {
+		for (const path of [".obsidian/app.json", "../x.md", "/etc/hosts"]) {
+			assert.equal(verdictForCall(mode, { ...base, input: { path } }).action, "block", `${mode} ${path}`);
+		}
+	}
+	assert.equal(verdictForCall("bypass", { ...base, input: { path: "Notes/a.md" } }).action, "run");
+	assert.equal(verdictForCall("manual", { ...base, input: { path: "Notes/a.md" } }).action, "ask");
+	assert.equal(verdictForCall("plan", { ...base, input: { path: "Notes/a.md" } }).action, "refuse");
+	// a blocked path is blocked even for a read
+	assert.equal(verdictForCall("manual", { ...base, risk: "safe", input: { path: ".obsidian/app.json" } }).action, "block");
+});
+
+test("Windows spellings of the settings folder are blocked: trailing dots and spaces, 8.3 short name", () => {
+	for (const path of [".obsidian./app.json", ".obsidian /app.json", ".obsidian../x", "OBSIDI~1/app.json", "obsidi~2\\x", ".OBSIDIAN. /x"]) {
+		assert.ok(vaultPathViolation({ path }, ".obsidian"), path);
+	}
+	for (const path of ["Notes/obsidian.md", "OBSIDIAN-notes/x.md", "obsidi~/x", "...", "Notes/.../x.md".replace("/.../", "/a/")]) {
+		assert.equal(vaultPathViolation({ path }, ".obsidian"), null, path);
+	}
+});
+
+test("folder comparison ignores case where the file system does, and not on Linux", () => {
+	assert.equal(isInsideFolder("/home/me/Vault", "/home/me/vault/x", true), true);
+	assert.equal(isInsideFolder("/home/me/Vault", "/home/me/vault/x", false), false);
+	assert.equal(isInsideFolder("/home/me/Vault", "/home/me/Vault/x", false), true);
 });

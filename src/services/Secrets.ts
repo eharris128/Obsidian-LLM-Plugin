@@ -93,20 +93,55 @@ export function migratePlaintextSecrets(settings: SecretBearingSettings, store: 
 
 /**
  * Saves a credential the plugin obtained itself (for example from the macOS Keychain) into the
- * secret storage and points the setting at it. An existing secret name is reused (and updated),
- * so a name the user chose in the settings keeps working.
+ * secret storage and points the setting at it. Returns the name of the secret that now holds it.
+ *
+ * A secret the user chose is only used if it is empty or already holds this value. If it holds
+ * something else (it may be shared with another plugin), it is left alone and the plugin's own
+ * secret is used instead. Throws if the secret storage can't be written.
  */
 export function storeCredential(
 	settings: SecretBearingSettings,
 	store: SecretStore,
 	field: CredentialField,
 	value: string,
-): void {
+): string {
 	const defaultId = CREDENTIALS.find((c) => c.field === field)?.defaultId ?? `llm-plugin-${field.toLowerCase()}`;
-	const id = settings.secretNames[field] ?? freeSecretId(store, defaultId, value);
-	store.setSecret(id, value);
+	const chosen = settings.secretNames[field];
+	const current = chosen ? store.getSecret(chosen) : null;
+	const id = chosen && (!current || current === value) ? chosen : freeSecretId(store, defaultId, value);
+	if (store.getSecret(id) !== value) store.setSecret(id, value);
 	settings.secretNames[field] = id;
 	settings[field] = value;
+	return id;
+}
+
+/**
+ * Points a credential at the secret `name`, or clears it when `name` is empty (the in-memory key is
+ * emptied too, so a key the user removed stops being used at once).
+ */
+export function setSecretName(
+	settings: SecretBearingSettings,
+	store: SecretStore,
+	field: CredentialField,
+	name: string | null | undefined,
+): void {
+	if (name) {
+		settings.secretNames[field] = name;
+		settings[field] = store.getSecret(name) ?? "";
+	} else {
+		delete settings.secretNames[field];
+		settings[field] = "";
+	}
+}
+
+/** Points a Linear workspace's key at the secret `name`, or clears it. */
+export function setWorkspaceSecret(
+	workspace: LinearWorkspace,
+	store: SecretStore,
+	name: string | null | undefined,
+): void {
+	workspace.apiKeySecret = name || undefined;
+	workspace.apiKey = name ? store.getSecret(name) ?? "" : "";
 }
 
 /** Fills the in-memory keys from the secrets they point at (an empty string if the secret has no value here). */

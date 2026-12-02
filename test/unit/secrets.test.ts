@@ -6,6 +6,8 @@ import {
 	freeSecretId,
 	migratePlaintextSecrets,
 	resolveSecrets,
+	setSecretName,
+	setWorkspaceSecret,
 	storeCredential,
 	withoutSecretValues,
 	type SecretBearingSettings,
@@ -114,17 +116,56 @@ test("a full round trip: migrate, save, reload", () => {
 	assert.equal(onDisk.linearWorkspaces[0].apiKey, "lin");
 });
 
-test("storeCredential saves a value, reusing the name the user already chose", () => {
-	const st = store({ "my-oauth": "old" });
-	const s = settings({ secretNames: { claudeCodeOAuthToken: "my-oauth" } });
-	storeCredential(s, st, "claudeCodeOAuthToken", "new-token");
-	assert.equal(st.getSecret("my-oauth"), "new-token", "the chosen secret is updated");
-	assert.equal(s.claudeCodeOAuthToken, "new-token");
-	assert.equal(s.secretNames.claudeCodeOAuthToken, "my-oauth");
+test("storeCredential fills an empty chosen secret, or one that already holds the value", () => {
+	const st = store({ "my-empty": "" });
+	const s = settings({ secretNames: { claudeCodeOAuthToken: "my-empty" } });
+	assert.equal(storeCredential(s, st, "claudeCodeOAuthToken", "tok"), "my-empty");
+	assert.equal(st.getSecret("my-empty"), "tok");
+	assert.equal(s.claudeCodeOAuthToken, "tok");
+	assert.equal(storeCredential(s, st, "claudeCodeOAuthToken", "tok"), "my-empty", "same value: nothing to change");
 
-	const fresh = settings();
-	storeCredential(fresh, st, "claudeAPIKey", "sk-1");
-	assert.equal(fresh.secretNames.claudeAPIKey, "llm-plugin-claude-api-key");
-	assert.equal(st.getSecret("llm-plugin-claude-api-key"), "sk-1");
-	assert.equal(withoutSecretValues(fresh).claudeAPIKey, "", "and it is not written to data.json");
+	const named = settings({ secretNames: { claudeCodeOAuthToken: "not-yet-created" } });
+	assert.equal(storeCredential(named, store(), "claudeCodeOAuthToken", "tok"), "not-yet-created", "a chosen name with no secret yet is created");
+});
+
+test("storeCredential never overwrites a secret the user chose that holds something else", () => {
+	const st = store({ "work-claude-token": "shared-with-another-plugin" });
+	const s = settings({ secretNames: { claudeCodeOAuthToken: "work-claude-token" } });
+	const id = storeCredential(s, st, "claudeCodeOAuthToken", "keychain-token");
+	assert.equal(st.getSecret("work-claude-token"), "shared-with-another-plugin", "left alone");
+	assert.equal(id, "llm-plugin-claude-code-oauth-token", "the plugin's own secret is used instead");
+	assert.equal(st.getSecret(id), "keychain-token");
+	assert.equal(s.secretNames.claudeCodeOAuthToken, id, "and the setting points at it");
+	assert.equal(withoutSecretValues(s).claudeCodeOAuthToken, "", "never written to data.json");
+});
+
+test("storeCredential propagates a storage failure so the caller can handle it", () => {
+	const s = settings();
+	assert.throws(() => storeCredential(s, store({}, ["llm-plugin-claude-api-key"]), "claudeAPIKey", "sk"), /write failed/);
+	assert.equal(s.secretNames.claudeAPIKey, undefined, "nothing was recorded");
+	assert.equal(s.claudeAPIKey, "", "and the in-memory key was not set");
+});
+
+test("setSecretName points at a secret, and clearing it also empties the in-memory key", () => {
+	const st = store({ mine: "sk-mine" });
+	const s = settings({ claudeAPIKey: "old-in-memory" });
+	setSecretName(s, st, "claudeAPIKey", "mine");
+	assert.equal(s.secretNames.claudeAPIKey, "mine");
+	assert.equal(s.claudeAPIKey, "sk-mine");
+	setSecretName(s, st, "claudeAPIKey", "no-value-here");
+	assert.equal(s.claudeAPIKey, "", "a secret with no value on this device gives an empty key");
+	setSecretName(s, st, "claudeAPIKey", null);
+	assert.equal(s.secretNames.claudeAPIKey, undefined, "the name is removed");
+	assert.equal(s.claudeAPIKey, "", "so a removed key stops being used at once");
+	setSecretName(s, st, "claudeAPIKey", "");
+	assert.equal(s.secretNames.claudeAPIKey, undefined, "an empty name clears too");
+});
+
+test("a Linear workspace's secret can be set and cleared", () => {
+	const st = store({ lin: "lin_key" });
+	const w = { name: "W", apiKey: "" };
+	setWorkspaceSecret(w, st, "lin");
+	assert.deepEqual(w, { name: "W", apiKey: "lin_key", apiKeySecret: "lin" });
+	setWorkspaceSecret(w, st, null);
+	assert.deepEqual(w, { name: "W", apiKey: "", apiKeySecret: undefined });
 });

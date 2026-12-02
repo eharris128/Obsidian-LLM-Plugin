@@ -3,7 +3,7 @@ import type { SettingsContext } from "Settings/bindings";
 import { AdapterWithBasePath } from "Types/obsidian-internals";
 import { getClaudeCodeStatus, type ClaudeCodeStatus } from "services/ClaudeAgentSDKInstaller";
 import { CLAUDE_CODE_INSTALL_URL, MIN_CLAUDE_CODE_VERSION } from "services/ClaudeCodeLocator";
-import { storeCredential, type CredentialField } from "services/Secrets";
+import { setSecretName, storeCredential, type CredentialField } from "services/Secrets";
 import { getErrorMessage } from "utils/errorUtils";
 import { GPT4All } from "utils/constants";
 import { buildLMStudioModels, buildOllamaModels, modelNames, models } from "utils/models";
@@ -55,13 +55,8 @@ function bindSecretName(ctx: SettingsContext, field: CredentialField): string {
 		`secret.${field}`,
 		() => plugin.settings.secretNames[field] ?? "",
 		async (name) => {
-			if (name) {
-				plugin.settings.secretNames[field] = name;
-			} else {
-				delete plugin.settings.secretNames[field];
-				plugin.settings[field] = "";
-			}
-			plugin.refreshSecrets();
+			setSecretName(plugin.settings, plugin.app.secretStorage, field, name);
+			plugin.refreshSecrets(); // also restarts services that hold a copy of the key
 			await plugin.saveSettings();
 			// Refresh the empty-state setup hint, and rows that list usable models (the agent's default model).
 			plugin.refreshAllEmptyStates();
@@ -235,10 +230,14 @@ export function anthropicItems(ctx: SettingsContext): SettingDefinitionItem[] {
 								const token = await plugin.readClaudeCodeTokenFromKeychain();
 								btn.setDisabled(false).setButtonText("Sync from Keychain");
 								if (token) {
-									storeCredential(plugin.settings, plugin.app.secretStorage, "claudeCodeOAuthToken", token);
-									await plugin.saveSettings();
-									new Notice("✓ Claude Code token synced from Keychain.");
-									ctx.update(); // show the secret the token now points at
+									try {
+										const id = storeCredential(plugin.settings, plugin.app.secretStorage, "claudeCodeOAuthToken", token);
+										await plugin.saveSettings();
+										new Notice(`✓ Claude Code token synced from Keychain and saved as the secret "${id}".`);
+										ctx.update(); // show the secret the token now points at
+									} catch (error) {
+										new Notice(`Could not save the token to Obsidian's secret storage: ${getErrorMessage(error)}`, 8000);
+									}
 								} else {
 									new Notice(
 										"Could not read token from Keychain. Make sure Claude Code is installed and you've run `claude` to authenticate.",

@@ -2,7 +2,7 @@
 
 The LLM plugin supports multiple cloud and local providers. Each provider requires its own configuration.
 
-API keys and tokens are stored in Obsidian's secret storage on your device, not in the plugin's `data.json`: in each provider's settings you pick (or create) a secret, and the plugin saves only its name. Keys from an older version are moved there automatically the first time the plugin loads. Because secrets stay on the device, set them up again on each device you use (the plugin's data file no longer carries them).
+API keys and tokens are stored in Obsidian's secret storage on your device, not in the plugin's `data.json`: in each provider's settings you choose a secret (or add a new one with a name and your key), and the plugin saves only its name. Keys saved by an older version are moved there automatically the first time the plugin loads; an older version of the plugin would ask for them again. Because secrets stay on the device, set them up again on each device you use (the plugin's data file no longer carries them).
 
 ## Cloud Providers
 
@@ -12,7 +12,7 @@ API keys and tokens are stored in Obsidian's secret storage on your device, not 
 
 **Setup:**
 1. Get an API key from [platform.openai.com](https://platform.openai.com)
-2. Enter the key in plugin settings under the OpenAI section
+2. In plugin settings under Model providers → OpenAI, use the button next to the API key to choose a secret, or add a new one (a name such as `openai-key` and your key)
 
 **Features:**
 - Chat completions (streaming)
@@ -25,7 +25,7 @@ API keys and tokens are stored in Obsidian's secret storage on your device, not 
 
 **Setup:**
 1. Get an API key from [console.anthropic.com](https://console.anthropic.com)
-2. Enter the key in plugin settings under the Anthropic section
+2. In plugin settings under Model providers → Anthropic, use the button next to the API key to choose a secret, or add a new one (a name such as `anthropic-key` and your key)
 
 **Features:**
 - Chat completions (streaming)
@@ -39,7 +39,7 @@ API keys and tokens are stored in Obsidian's secret storage on your device, not 
 
 **Setup:**
 1. Get an API key from [aistudio.google.com](https://aistudio.google.com)
-2. Enter the key in plugin settings under the Google section
+2. In plugin settings under Model providers → Gemini, use the button next to the API key to choose a secret, or add a new one (a name such as `gemini-key` and your key)
 
 **Features:**
 - Chat completions (streaming)
@@ -51,7 +51,7 @@ API keys and tokens are stored in Obsidian's secret storage on your device, not 
 
 **Setup:**
 1. Get an API key from [console.mistral.ai](https://console.mistral.ai)
-2. Enter the key in plugin settings under the Mistral section
+2. In plugin settings under Model providers → Mistral, use the button next to the API key to choose a secret, or add a new one (a name such as `mistral-key` and your key)
 
 **Features:**
 - Chat completions (streaming)

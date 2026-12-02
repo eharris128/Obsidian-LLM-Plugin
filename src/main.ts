@@ -1,5 +1,6 @@
 import { Plugin, WorkspaceLeaf, Platform, addIcon, Notice, normalizePath, TFile } from "obsidian";
 import { logger } from "./utils/logger";
+import { getErrorMessage } from "utils/errorUtils";
 import { AdapterWithBasePath, WorkspaceWithRightSplit } from "./Types/obsidian-internals";
 import {
 	AssistantSettings,
@@ -416,8 +417,14 @@ export default class LLMPlugin extends Plugin {
 		if (!this.settings.claudeCodeOAuthToken) {
 			const token = await this.readClaudeCodeTokenFromKeychain();
 			if (token) {
-				storeCredential(this.settings, this.app.secretStorage, "claudeCodeOAuthToken", token);
-				await this.saveSettings();
+				try {
+					storeCredential(this.settings, this.app.secretStorage, "claudeCodeOAuthToken", token);
+					await this.saveSettings();
+				} catch (error) {
+					// Never let this stop the plugin loading: keep the token in memory for this session.
+					this.settings.claudeCodeOAuthToken = token;
+					logger.warn("[LLM Plugin] Could not save the Claude Code token to the secret storage:", getErrorMessage(error));
+				}
 			}
 		}
 
@@ -1436,7 +1443,7 @@ export default class LLMPlugin extends Plugin {
 				await this.saveSettings();
 			}
 		} else {
-			this.settings = Object.assign({}, DEFAULT_SETTINGS);
+			this.settings = structuredClone(DEFAULT_SETTINGS);
 		}
 		await this.applySecrets();
 	}
@@ -1454,15 +1461,25 @@ export default class LLMPlugin extends Plugin {
 			await this.saveSettings();
 			new Notice(
 				`Moved ${moved} API key${moved === 1 ? "" : "s"} from the plugin's data file into Obsidian's secret storage. ` +
-				"They are no longer saved in data.json, and are kept on this device only: on another device, choose the key again in Settings.",
+				"They are no longer saved in data.json, and are kept on this device only: on another device, choose the key again in Settings. " +
+				"An older version of the plugin would ask for them again.",
 				12000,
 			);
 		}
 	}
 
-	/** Re-reads the keys from the secret storage (after the user changed a secret). */
+	/**
+	 * Re-reads the keys from the secret storage (after the user changed a secret). The vault indexer and
+	 * the transcription service are started with copies of the OpenAI and Gemini keys, so they are
+	 * restarted when one of those changed.
+	 */
 	refreshSecrets(): void {
+		const heldByServices = () => `${this.settings.openAIAPIKey}\u0000${this.settings.geminiAPIKey}`;
+		const before = heldByServices();
 		resolveSecrets(this.settings, this.app.secretStorage);
+		if (heldByServices() === before) return;
+		if (this.settings.ragSettings?.enabled) this.initVaultIndexer();
+		if (this.settings.whisperSettings?.enabled) this.initWhisperService();
 	}
 
 	async saveSettings() {

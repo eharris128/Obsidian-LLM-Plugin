@@ -1,5 +1,6 @@
 import { SecretComponent, type SettingDefinitionItem, type SettingGroupItem } from "obsidian";
 import type { SettingsContext } from "Settings/bindings";
+import { setWorkspaceSecret } from "services/Secrets";
 
 export function connectorsItems(ctx: SettingsContext): SettingDefinitionItem[] {
 	const { plugin } = ctx;
@@ -46,9 +47,7 @@ export function connectorsItems(ctx: SettingsContext): SettingDefinitionItem[] {
 							new SecretComponent(plugin.app, el)
 								.setValue(ws.apiKeySecret ?? "")
 								.onChange((name) => {
-									const workspace = plugin.settings.linearWorkspaces[index];
-									workspace.apiKeySecret = name ?? undefined;
-									workspace.apiKey = name ? plugin.app.secretStorage.getSecret(name) ?? "" : "";
+									setWorkspaceSecret(plugin.settings.linearWorkspaces[index], plugin.app.secretStorage, name);
 									void plugin.saveSettings();
 								}),
 						);

@@ -1,4 +1,4 @@
-import { Plugin, WorkspaceLeaf, Platform, addIcon, Notice, normalizePath, TFile } from "obsidian";
+import { Plugin, WorkspaceLeaf, Platform, addIcon, Notice, normalizePath, requestUrl, TFile } from "obsidian";
 import { logger } from "./utils/logger";
 import { getErrorMessage } from "utils/errorUtils";
 import { AdapterWithBasePath, WorkspaceWithRightSplit } from "./Types/obsidian-internals";
@@ -48,6 +48,7 @@ import { CHAT_DETAILS_VIEW_TYPE, ChatDetailsView } from "Plugin/ChatDetailsView/
 import SettingsView from "Settings/SettingsView";
 import { migratePlaintextSecrets, resolveSecrets, storeCredential, withoutSecretValues, type CredentialField, type LinearWorkspace } from "services/Secrets";
 import { getApiKeyValidity } from "utils/utils";
+import { DISCOVERABLE_PROVIDERS, buildDiscoveredModels, fetchProviderModels, removeDiscoveredModels, type DiscoverableProvider, type DiscoveredModel } from "services/ModelDiscovery";
 import { models, modelNames, buildOllamaModels, buildLMStudioModels, openAIModelIds, claudeModelIds, isClaudeCodeModel } from "utils/models";
 import {
 	messages as messagesEndpoint,
@@ -110,6 +111,10 @@ export interface LLMPluginSettings {
 	ollamaHost: string;
 	ollamaModels: string[];
 	ollamaContextWindows: Record<string, number>;
+	/** Models the cloud providers listed for the user's keys, beyond the built-in catalog. */
+	discoveredModels: Partial<Record<DiscoverableProvider, DiscoveredModel[]>>;
+	/** When `discoveredModels` was last refreshed (ms since the epoch), per provider. */
+	discoveredModelsFetchedAt: Partial<Record<DiscoverableProvider, number>>;
 	lmStudioHost: string;
 	lmStudioModels: string[];
 	emptyChatAvatar: string;
@@ -230,6 +235,8 @@ export const DEFAULT_SETTINGS: LLMPluginSettings = {
 	ollamaHost: "http://localhost:11434",
 	ollamaModels: [],
 	ollamaContextWindows: {},
+	discoveredModels: {},
+	discoveredModelsFetchedAt: {},
 	lmStudioHost: "http://localhost:1234",
 	lmStudioModels: [],
 	emptyChatAvatar: "llm-gal",
@@ -483,6 +490,8 @@ export default class LLMPlugin extends Plugin {
 		});
 		this.registerOllamaModels();
 		this.registerLMStudioModels();
+		this.registerDiscoveredModels();
+		this.refreshStaleDiscoveredModels();
 		await this.checkForAPIKeyBasedModel();
 		this.registerRibbonIcons();
 		this.registerCommands();
@@ -1232,6 +1241,63 @@ export default class LLMPlugin extends Plugin {
 			);
 			Object.assign(models, built.models);
 			Object.assign(modelNames, built.names);
+		}
+	}
+
+	/** Adds the models the providers listed earlier to the catalog (the ones it doesn't already have). */
+	private registerDiscoveredModels() {
+		for (const provider of DISCOVERABLE_PROVIDERS) removeDiscoveredModels(provider, models, modelNames);
+		const known = new Set(Object.values(models).map((m) => m.model));
+		for (const provider of DISCOVERABLE_PROVIDERS) {
+			const list = this.settings.discoveredModels?.[provider];
+			if (!list?.length) continue;
+			const built = buildDiscoveredModels(provider, list, known);
+			Object.assign(models, built.models);
+			Object.assign(modelNames, built.names);
+		}
+	}
+
+	/** The API key held for a provider, trimmed ("" if none). */
+	private keyFor(provider: DiscoverableProvider): string {
+		const s = this.settings;
+		const key = { claude: s.claudeAPIKey, openAI: s.openAIAPIKey, gemini: s.geminiAPIKey, mistral: s.mistralAPIKey }[provider];
+		return key?.trim() ?? "";
+	}
+
+	/**
+	 * Asks a provider which models its key can use and adds the new ones to the dropdowns. Throws if the
+	 * request fails, so a button can say so; callers that run in the background catch it.
+	 */
+	async refreshDiscoveredModels(provider: DiscoverableProvider): Promise<number> {
+		const key = this.keyFor(provider);
+		if (!key) throw new Error("No API key configured.");
+		const found = await fetchProviderModels(provider, key, async (url, headers) => {
+			const res = await requestUrl({ url, headers, throw: false });
+			let json: unknown = null;
+			try {
+				json = res.json;
+			} catch {
+				/* not JSON: the status is enough */
+			}
+			return { status: res.status, json };
+		});
+		this.settings.discoveredModels = { ...this.settings.discoveredModels, [provider]: found };
+		this.settings.discoveredModelsFetchedAt = { ...this.settings.discoveredModelsFetchedAt, [provider]: Date.now() };
+		this.registerDiscoveredModels();
+		await this.saveSettings();
+		this.syncAllModelDropdowns();
+		this.refreshAllEmptyStates();
+		return found.length;
+	}
+
+	/** In the background after start-up: refresh each provider that has a key and wasn't refreshed in a day. */
+	private refreshStaleDiscoveredModels() {
+		const dayMs = 24 * 60 * 60 * 1000;
+		for (const provider of DISCOVERABLE_PROVIDERS) {
+			if (!this.keyFor(provider)) continue;
+			const last = this.settings.discoveredModelsFetchedAt?.[provider] ?? 0;
+			if (Date.now() - last < dayMs) continue;
+			this.refreshDiscoveredModels(provider).catch((e) => logger.warn(`Couldn't list ${provider} models:`, getErrorMessage(e)));
 		}
 	}
 

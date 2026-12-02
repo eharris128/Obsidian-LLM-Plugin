@@ -532,3 +532,11 @@ export function buildLMStudioModels(lmStudioModelNames: string[]): { models: Rec
 	}
 	return { models: lmStudioModels, names: lmStudioNames };
 }
+
+/**
+ * OpenAI's reasoning models (the o-series and gpt-5 and later) take `max_completion_tokens` instead of
+ * `max_tokens` and only accept the default temperature, so a request that sends either is refused.
+ */
+export function isOpenAIReasoningModel(id: string): boolean {
+	return /^(o\d|gpt-([5-9]|\d{2,}))/.test(id) && !/chat/.test(id);
+}

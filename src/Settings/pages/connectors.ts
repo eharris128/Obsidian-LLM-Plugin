@@ -1,4 +1,4 @@
-import type { SettingDefinitionItem, SettingGroupItem } from "obsidian";
+import { SecretComponent, type SettingDefinitionItem, type SettingGroupItem } from "obsidian";
 import type { SettingsContext } from "Settings/bindings";
 
 export function connectorsItems(ctx: SettingsContext): SettingDefinitionItem[] {
@@ -41,15 +41,17 @@ export function connectorsItems(ctx: SettingsContext): SettingDefinitionItem[] {
 								void plugin.saveSettings();
 							});
 						})
-						.addText((text) => {
-							text.setPlaceholder("API key");
-							text.inputEl.type = "password";
-							text.setValue(ws.apiKey);
-							text.onChange((value) => {
-								plugin.settings.linearWorkspaces[index].apiKey = value;
-								void plugin.saveSettings();
-							});
-						});
+						// The API key is a secret in Obsidian's secret storage; only its name is saved.
+						.addComponent((el) =>
+							new SecretComponent(plugin.app, el)
+								.setValue(ws.apiKeySecret ?? "")
+								.onChange((name) => {
+									const workspace = plugin.settings.linearWorkspaces[index];
+									workspace.apiKeySecret = name ?? undefined;
+									workspace.apiKey = name ? plugin.app.secretStorage.getSecret(name) ?? "" : "";
+									void plugin.saveSettings();
+								}),
+						);
 				},
 			})),
 		},

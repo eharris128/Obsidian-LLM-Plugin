@@ -68,6 +68,14 @@ export default class SettingsView extends PluginSettingTab {
 		};
 	}
 
+	hide(): void {
+		// The user may have changed a secret in Obsidian's own secret settings while this tab was open.
+		this.plugin.refreshSecrets();
+		this.plugin.syncAllModelDropdowns();
+		this.plugin.refreshAllEmptyStates();
+		super.hide();
+	}
+
 	getControlValue(key: string): unknown {
 		return this.bindings.get(key);
 	}

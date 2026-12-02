@@ -45,6 +45,7 @@ import { TAB_VIEW_TYPE, WidgetView } from "Plugin/Widget/Widget";
 import { CHATS_VIEW_TYPE, ChatsView } from "Plugin/ChatsView/ChatsView";
 import { CHAT_DETAILS_VIEW_TYPE, ChatDetailsView } from "Plugin/ChatDetailsView/ChatDetailsView";
 import SettingsView from "Settings/SettingsView";
+import { migratePlaintextSecrets, resolveSecrets, storeCredential, withoutSecretValues, type CredentialField, type LinearWorkspace } from "services/Secrets";
 import { getApiKeyValidity } from "utils/utils";
 import { models, modelNames, buildOllamaModels, buildLMStudioModels, openAIModelIds, claudeModelIds, isClaudeCodeModel } from "utils/models";
 import {
@@ -88,7 +89,12 @@ export interface LLMPluginSettings {
 	claudeCodeOAuthToken: string;
 	/** Full path of the `claude` executable; empty means search for it automatically. */
 	claudeCodePath: string;
-	linearWorkspaces: Array<{ name: string; apiKey: string }>;
+	/**
+	 * For each key above, the name of the secret (in Obsidian's secret storage) that holds it. The key
+	 * values on this object are filled from there when settings load and are never written to data.json.
+	 */
+	secretNames: Partial<Record<CredentialField, string>>;
+	linearWorkspaces: LinearWorkspace[];
 	geminiAPIKey: string;
 	mistralAPIKey: string;
 	openAIAPIKey: string;
@@ -208,6 +214,7 @@ export const DEFAULT_SETTINGS: LLMPluginSettings = {
 	mistralAPIKey: "",
 	claudeCodeOAuthToken: "",
 	claudeCodePath: "",
+	secretNames: {},
 	linearWorkspaces: [],
 	geminiAPIKey: "",
 	GPT4AllStreaming: false,
@@ -409,7 +416,7 @@ export default class LLMPlugin extends Plugin {
 		if (!this.settings.claudeCodeOAuthToken) {
 			const token = await this.readClaudeCodeTokenFromKeychain();
 			if (token) {
-				this.settings.claudeCodeOAuthToken = token;
+				storeCredential(this.settings, this.app.secretStorage, "claudeCodeOAuthToken", token);
 				await this.saveSettings();
 			}
 		}
@@ -1431,10 +1438,36 @@ export default class LLMPlugin extends Plugin {
 		} else {
 			this.settings = Object.assign({}, DEFAULT_SETTINGS);
 		}
+		await this.applySecrets();
+	}
+
+	/**
+	 * Moves any API keys still stored as plain text in data.json into Obsidian's secret storage, then
+	 * fills the in-memory keys from the secrets. A key is only removed from data.json after its secret
+	 * was written.
+	 */
+	private async applySecrets(): Promise<void> {
+		const store = this.app.secretStorage;
+		const moved = migratePlaintextSecrets(this.settings, store);
+		resolveSecrets(this.settings, store);
+		if (moved > 0) {
+			await this.saveSettings();
+			new Notice(
+				`Moved ${moved} API key${moved === 1 ? "" : "s"} from the plugin's data file into Obsidian's secret storage. ` +
+				"They are no longer saved in data.json, and are kept on this device only: on another device, choose the key again in Settings.",
+				12000,
+			);
+		}
+	}
+
+	/** Re-reads the keys from the secret storage (after the user changed a secret). */
+	refreshSecrets(): void {
+		resolveSecrets(this.settings, this.app.secretStorage);
 	}
 
 	async saveSettings() {
-		await this.saveData(this.settings);
+		// Keys that live in the secret storage are never written to data.json.
+		await this.saveData(withoutSecretValues(this.settings));
 	}
 
 	/**

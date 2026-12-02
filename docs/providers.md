@@ -2,6 +2,8 @@
 
 The LLM plugin supports multiple cloud and local providers. Each provider requires its own configuration.
 
+API keys and tokens are stored in Obsidian's secret storage on your device, not in the plugin's `data.json`: in each provider's settings you pick (or create) a secret, and the plugin saves only its name. Keys from an older version are moved there automatically the first time the plugin loads. Because secrets stay on the device, set them up again on each device you use (the plugin's data file no longer carries them).
+
 ## Cloud Providers
 
 ### OpenAI

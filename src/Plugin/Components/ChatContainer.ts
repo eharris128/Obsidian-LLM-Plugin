@@ -13,8 +13,6 @@ import {
 	TextAreaComponent,
 	TFile,
 } from "obsidian";
-import { ChatCompletionChunk } from "openai/resources";
-import { Stream } from "openai/streaming";
 import { errorMessages } from "Plugin/Errors/errors";
 import {
 	ChatHistoryItem,
@@ -59,9 +57,6 @@ import {
 	getGpt4AllPath,
 	getSettingType,
 	getViewInfo,
-	messageGPT4AllServer,
-	ollamaMessage,
-	mistralMessage,
 	claudeMessage,
 	geminiMessage,
 	openAIMessage,
@@ -69,6 +64,8 @@ import {
 	setHistoryFilePath,
 } from "utils/utils";
 import { getErrorMessage, getErrorName } from "utils/errorUtils";
+import { completeText, createOpenAICompatibleProvider, isOpenAICompatibleType, streamReply } from "services/ChatProviders";
+import { createProviderFetch } from "services/providerTransport";
 import {
 	AdapterWithBasePath,
 	AppWithSetting,
@@ -488,7 +485,6 @@ export class ChatContainer extends Component {
 		this.previewText = "";
 		const {
 			model,
-			endpointURL,
 			modelEndpoint,
 			modelType,
 			modelName,
@@ -760,185 +756,62 @@ export class ChatContainer extends Component {
 			this.historyPush(message_context, this.currentVaultContext);
 			return true;
 		}
-		// Ollama handling (local, OpenAI-compatible with streaming)
-		if (modelType === ollama) {
-			this.setDiv(true);
-			this.showThinkingAnimation();
-
-			const stream = await ollamaMessage(
-				params as ChatParams,
-				this.plugin.settings.ollamaHost
-			);
-
-			let firstChunk = true;
-			for await (const chunk of stream as Stream<ChatCompletionChunk>) {
-				if (this._abortController?.signal.aborted) break;
-				const content = chunk.choices[0]?.delta?.content || "";
-				if (firstChunk && content) {
-					this.streamingDiv.empty();
-					firstChunk = false;
-				}
-				this.previewText += content;
-				if (!firstChunk) {
-					this.streamingDiv.textContent = this.previewText;
-					this.historyMessages.scroll(0, 9999);
-				}
-			}
-			this.streamingDiv.empty();
-			await this.renderMarkdown(this.previewText, this.streamingDiv);
-			this.messageStore.addMessage({
-				role: assistant,
-				content: this.previewText,
-			});
-			const message_context = {
-				...(params as ChatParams),
-				messages: this.getMessages(),
-				modelName,
-			} as ChatHistoryItem;
-			this.historyPush(message_context, this.currentVaultContext);
-			return true;
-		}
-
-		// LM Studio handling (local, OpenAI-compatible with streaming)
-		if (modelType === lmStudio) {
-			this.setDiv(true);
-			this.showThinkingAnimation();
-
-			const lmStudioClient = new OpenAI({
-				apiKey: "lm-studio",
-				baseURL: `${this.plugin.settings.lmStudioHost}/v1`,
-				dangerouslyAllowBrowser: true,
-				timeout: 30000,
-			});
-			const { model, messages: msgList, tokens, temperature } = params as ChatParams;
-			const stream = await lmStudioClient.chat.completions.create({
-				model,
-				messages: msgList,
-				...(tokens ? { max_tokens: tokens } : {}),
-				temperature,
-				stream: true,
-			});
-
-			let firstChunk = true;
-			for await (const chunk of stream as Stream<ChatCompletionChunk>) {
-				if (this._abortController?.signal.aborted) break;
-				const content = chunk.choices[0]?.delta?.content || "";
-				if (firstChunk && content) {
-					this.streamingDiv.empty();
-					firstChunk = false;
-				}
-				this.previewText += content;
-				if (!firstChunk) {
-					this.streamingDiv.textContent = this.previewText;
-					this.historyMessages.scroll(0, 9999);
-				}
-			}
-			this.streamingDiv.empty();
-			await this.renderMarkdown(this.previewText, this.streamingDiv);
-			this.messageStore.addMessage({
-				role: assistant,
-				content: this.previewText,
-			});
-			const lmStudioContext = {
-				...(params as ChatParams),
-				messages: this.getMessages(),
-				modelName,
-			} as ChatHistoryItem;
-			this.historyPush(lmStudioContext, this.currentVaultContext);
-			return true;
-		}
-
-		// Mistral AI handling (OpenAI-compatible with streaming)
-		if (modelType === mistral) {
-			if (!this.plugin.settings.mistralAPIKey) {
+		// OpenAI, Mistral, Ollama, LM Studio and GPT4All all go through the shared OpenAI-compatible adapter.
+		if (isOpenAICompatibleType(modelType) && (modelType !== openAI || modelEndpoint === chat)) {
+			if (modelType === mistral && !this.plugin.settings.mistralAPIKey) {
 				throw new Error("No Mistral API key");
 			}
-			this.setDiv(true);
-			this.showThinkingAnimation();
-
-			const stream = await mistralMessage(
-				params as ChatParams,
-				this.plugin.settings.mistralAPIKey
-			);
-
-			let firstChunk = true;
-			for await (const chunk of stream as Stream<ChatCompletionChunk>) {
-				if (this._abortController?.signal.aborted) break;
-				const content = chunk.choices[0]?.delta?.content || "";
-				if (firstChunk && content) {
-					this.streamingDiv.empty();
-					firstChunk = false;
-				}
-				this.previewText += content;
-				if (!firstChunk) {
-					this.streamingDiv.textContent = this.previewText;
-					this.historyMessages.scroll(0, 9999);
-				}
-			}
-			this.streamingDiv.empty();
-			await this.renderMarkdown(this.previewText, this.streamingDiv);
-			this.messageStore.addMessage({
-				role: assistant,
-				content: this.previewText,
-			});
-			const message_context = {
-				...(params as ChatParams),
-				messages: this.getMessages(),
-				modelName,
-			} as ChatHistoryItem;
-			this.historyPush(message_context, this.currentVaultContext);
-			return true;
-		}
-
-		// NOTE -> modelEndpoint === chat while modelType === GPT4All, so the ordering
-		// of these two if statements is important.
-		if (modelType === GPT4All) {
-			this.plugin.settings.GPT4AllStreaming = true;
-			this.setDiv(false);
-			void messageGPT4AllServer(params as ChatParams, endpointURL).then(
-				(response: Message) => {
-					this.streamingDiv.textContent = response.content;
-					this.messageStore.addMessage(response);
-					this.previewText = response.content;
-					this.historyPush(params as ChatHistoryItem, this.currentVaultContext);
-				}
-			);
-		} else if (modelEndpoint === chat) {
-			const stream = await openAIMessage(
-				params as ChatParams,
-				this.plugin.settings.openAIAPIKey,
-				endpointURL,
-				modelEndpoint
-			);
-			this.setDiv(true);
-			let openAIUsage: { prompt_tokens: number; completion_tokens: number } | null = null;
-			for await (const chunk of stream as Stream<ChatCompletionChunk>) {
-				if (this._abortController?.signal.aborted) break;
-				this.previewText += chunk.choices[0]?.delta?.content || "";
-				this.streamingDiv.textContent = this.previewText;
-				this.historyMessages.scroll(0, 9999);
-				if ((chunk as { usage?: { prompt_tokens: number; completion_tokens: number } }).usage) openAIUsage = (chunk as { usage?: { prompt_tokens: number; completion_tokens: number } }).usage ?? null;
-			}
-			if (openAIUsage) {
-				this.lastTokenUsage = {
-					inputTokens: openAIUsage.prompt_tokens,
-					outputTokens: openAIUsage.completion_tokens,
-				};
-			}
-			this.streamingDiv.empty();
-			await this.renderMarkdown(this.previewText, this.streamingDiv);
-			this.messageStore.addMessage({
-				role: assistant,
-				content: this.previewText,
-			});
-			const message_context = {
-				...(params as ChatParams),
-				messages: this.messageStore.getMessages(),
-			} as ChatHistoryItem;
-			this.historyPush(message_context, this.currentVaultContext);
+			await this.streamOpenAICompatible(params as ChatParams, modelType, modelName);
 			return true;
 		}
 		return true;
+	}
+
+	/**
+	 * Streams a reply from an OpenAI-compatible provider into the chat view, then saves it. One path for
+	 * OpenAI, Mistral, Ollama, LM Studio and GPT4All; the differences live in the adapter's presets.
+	 * GPT4All's server doesn't stream, so its reply arrives whole.
+	 */
+	private async streamOpenAICompatible(params: ChatParams, modelType: string, modelName: string): Promise<void> {
+		this.setDiv(true);
+		this.showThinkingAnimation();
+
+		const provider = createOpenAICompatibleProvider(
+			modelType,
+			this.plugin.settings,
+			createProviderFetch({ noCors: modelType === GPT4All }),
+		);
+		const signal = this._abortController?.signal;
+		let firstChunk = true;
+		for await (const event of streamReply(provider, params, signal)) {
+			if (signal?.aborted) break;
+			if (event.type === "usage") {
+				this.lastTokenUsage = { inputTokens: event.usage.inputTokens, outputTokens: event.usage.outputTokens };
+			} else if (event.type === "text") {
+				if (firstChunk && event.text) {
+					this.streamingDiv.empty();
+					firstChunk = false;
+				}
+				this.previewText += event.text;
+				if (!firstChunk) {
+					this.streamingDiv.textContent = this.previewText;
+					this.historyMessages.scroll(0, 9999);
+				}
+			}
+		}
+		this.streamingDiv.empty();
+		await this.renderMarkdown(this.previewText, this.streamingDiv);
+		this.messageStore.addMessage({
+			role: assistant,
+			content: this.previewText,
+		});
+		const message_context = {
+			...params,
+			messages: this.getMessages(),
+			// OpenAI's entries get their display name elsewhere; the others carry it with the message.
+			...(modelType === openAI ? {} : { modelName }),
+		} as ChatHistoryItem;
+		this.historyPush(message_context, this.currentVaultContext);
 	}
 
 	async handleGenerateClick(header: Header, sendButton: ButtonComponent) {
@@ -2468,35 +2341,9 @@ export class ChatContainer extends Component {
 			modelType === ollama ||
 			modelType === lmStudio
 		) {
-			const apiKey =
-				modelType === openAI
-					? this.plugin.settings.openAIAPIKey
-					: modelType === mistral
-					? this.plugin.settings.mistralAPIKey
-					: modelType === lmStudio
-					? "lm-studio"
-					: "ollama";
-			const baseURL =
-				modelType === mistral
-					? "https://api.mistral.ai/v1"
-					: modelType === ollama
-					? `${this.plugin.settings.ollamaHost}/v1`
-					: modelType === lmStudio
-					? `${this.plugin.settings.lmStudioHost}/v1`
-					: undefined;
-
-			const client = new OpenAI({
-				apiKey,
-				baseURL,
-				dangerouslyAllowBrowser: true,
-			});
-			const resp = await client.chat.completions.create({
-				model,
-				messages: titleRequest,
-				max_tokens: 20,
-				temperature: 0.3,
-			});
-			return resp.choices[0]?.message?.content?.trim() ?? "";
+			const provider = createOpenAICompatibleProvider(modelType, this.plugin.settings, createProviderFetch());
+			const reply = await completeText(provider, { model, messages: titleRequest, tokens: 20, temperature: 0.3 });
+			return reply.text.trim();
 		}
 
 		// ── Claude ────────────────────────────────────────────────────────
@@ -4955,17 +4802,17 @@ export class ChatContainer extends Component {
 			modelType === lmStudio
 		) {
 			return async (system: string, user: string) => {
-				const client = this.createOpenAIClient(modelType);
-				const resp = await client.chat.completions.create({
+				const provider = createOpenAICompatibleProvider(modelType, this.plugin.settings, createProviderFetch());
+				const reply = await completeText(provider, {
 					model,
-					max_tokens: 1024,
+					tokens: 1024,
 					temperature: 0.3,
 					messages: [
 						{ role: "system", content: system },
 						{ role: "user", content: user },
 					],
 				});
-				return resp.choices[0]?.message?.content?.trim() ?? "";
+				return reply.text.trim();
 			};
 		}
 

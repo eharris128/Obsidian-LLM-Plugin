@@ -5,8 +5,11 @@ import { requestUrlFetch, windowFetchLike } from "services/ProviderFetch";
 /**
  * The `fetch` to give a shared provider adapter: the page's own on desktop (replies stream), and
  * Obsidian's `requestUrl` on mobile (no CORS, but the reply arrives all at once).
+ *
+ * `noCors` forces `requestUrl` on desktop too, for a local server that doesn't answer the browser's
+ * CORS preflight (GPT4All's, which the plugin has always reached through `requestUrl`).
  */
-export function createProviderFetch(): FetchLike {
-	if (Platform.isDesktop) return windowFetchLike((url, init) => window.fetch(url, init));
+export function createProviderFetch(options: { noCors?: boolean } = {}): FetchLike {
+	if (Platform.isDesktop && !options.noCors) return windowFetchLike((url, init) => window.fetch(url, init));
 	return requestUrlFetch((request) => requestUrl(request));
 }
